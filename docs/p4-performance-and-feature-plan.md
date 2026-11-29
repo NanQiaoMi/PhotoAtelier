@@ -1,8 +1,8 @@
 # P4 性能优化与 R9 人像自然度补全计划
 
 **日期**：2026-11-29
-**状态**：P4-0、P4-1、P4-2 代码已实现（P4-1 单遍参考图/风格架解耦/检测缓存；P4-2 预览低分辨率解码），本机类型检查与 harness 已跑通；待完整 Xcode 环境跑全量测试与真实样片/RAW 性能验收；其余阶段仍为方案
-**基线**：`origin/main` `28325b9`（含 P4-0）+ P4-1 `87c6bbe`（PR #13，待合并）；R8（PR #9，CI 实测 **820/820** 测试全绿，待合并）
+**状态**：P4-0、P4-1、P4-2 代码已实现（P4-1 单遍参考图/风格架解耦/检测缓存；P4-2 预览低分辨率解码），本机类型检查与 harness 已跑通；P4-1 已随 PR #13 合并，待完整 Xcode 环境跑全量测试与真实样片/RAW 性能验收；其余阶段仍为方案
+**基线**：`origin/main` `29d577c`（含 P4-0/P4-1，PR #13）+ P4-2 `462568c`（PR #14）；R8（PR #9，CI 实测 **820/820** 测试全绿，待合并）
 **关联文档**：[AGENTS.md](../AGENTS.md)、[DECISIONS.md](DECISIONS.md)、[P2 人像自然度差距分析](p2-face-naturalness-gap-analysis.md)、[开发交接](development-handover.md)
 
 ---
@@ -471,7 +471,7 @@ artifacts/p4-0-verify/benchmark/benchmark artifacts/p4-0-verify/benchmark/benchm
 
 > 实现记录：P4-1a/1b/1c 三块已在 `perf/p4-1-preview-pipeline` 合并落地（单遍参考图 + 风格架解耦 + 检测缓存），便于一次做像素/缓存/队列验证；后续如需缩小评审面，可按文件边界拆成三个 PR。
 >
-> P4-2 已在 `perf/p4-2-preview-decode` 实现并叠在 P4-1 分支上；等 PR #13 合并后再创建/改基 P4-2 的 PR。
+> P4-2 已在 `perf/p4-2-preview-decode` 实现并创建 PR #14；PR #13 合并后，PR #14 的 base 改为 `main`。
 >
 > 每个 PR 仍按项目纪律：定向测试 → 全量 `make check` → 包校验（如涉及打包）→ 更新 release notes。
 
