@@ -109,6 +109,8 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 - 阶段耗时只在 `ATELIER_PROFILE=1|true|yes` 时记录；关闭时 `ProcessedPhoto.profile` 为 `nil`，不进入配方/清单 JSON。应用内预览与风格架时间线用 `log stream --predicate 'subsystem == "com.photoatelier.app" AND (category == "preview-timeline" OR category == "style-timeline")'` 查看。
 - **P4-1 预览路径（2026-11-29）**：`ProcessedPhoto.referenceImage` 是局部蒙版/LUT/创意效果/输出色域之前的工作图，与 `maskReferenceImage` 像素一致；预览不再重跑第二遍完整管线。风格架使用独立 utility 队列，预览结束后空闲 0.6s 才刷新，且仅在风格架/风格库可见时请求；旧缩图保留到新图到达。`PreviewAnalysisCache` 只缓存 Vision 地标（不缓存像素/蒙版），key 只含检测前阶段，按 source/lens/version 清空；导出不传缓存。
 - **P4-1 验证边界**：本机只有 CommandLineTools，未执行 `swift test`；已用 `swiftc -typecheck` 覆盖 PhotoCore/app/benchmark，并用独立 harness 实测 3 组配方参考图 `maxDelta=0.0`。真实人像 p50/p95 与拖动中 Vision 次数仍需完整 Xcode + 真实样片验收。
+- **P4-2 预览代理解码（2026-11-30）**：`PhotoLoader.loadPreview` 只为 `AppModel.requestPreview` 提供 1500px 代理；非 RAW 源大于预览尺寸时走 ImageIO `CGImageSourceCreateThumbnailAtIndex`，RAW 走 `CIRAWFilter.scaleFactor`；导出、原尺寸检查、批量、参考色与人像检测仍用 `load`。代理 `properties` 保留全尺寸方向/像素尺寸，预览缓存 key 含 `maxDimension`。
+- **P4-2 验证边界**：本机 Intel 合成 24MP/45MP JPEG 实测 45MP 首帧约快 57–59%，24MP 基本持平（-3% 到 -10% 噪声区间，未达 ≥50% 目标，原因是旧 `CIImage(contentsOf:)` 已做缩放感知解码）；真实样片 CIEDE2000、RAW 画质、Apple Silicon CI 计时未执行，`swift test` 仍未执行。
 
 ### 3.5 真实照片验证（本轮布局任务使用）
 
@@ -200,7 +202,7 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依赖它
   PhotoEngine.swift         # 主渲染管线（顺序、validate、report）
   Models.swift              # AdjustmentSettings/Recipe/ExportSettings/各 Report
-  PhotoIO.swift             # 解码/编码/原子写入/元数据剥离/导出
+  PhotoIO.swift             # 解码/编码/原子写入/元数据剥离/导出；P4-2 loadPreview 预览代理
   BatchProcessor.swift      # 批量导出、并行并发、清单（manifest v4）
   PhotoSelection.swift      # 文件选择/去重/评级筛选（CullFilter）
   ParallelBatch.swift       # 有界并发执行器（C3/C6）
@@ -216,7 +218,7 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   PreviewAnalysisCache/ProcessingProfile.swift # P4-1 预览检测缓存；P4-0 阶段计时
 Sources/PhotoAtelier/       # SwiftUI app
   ContentView.swift         # 主布局：左侧库、预览、presetShelf、右侧 inspector
-  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写；P4-1 单遍参考图与风格架队列/去抖
+  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写；P4-1 单遍参考图与风格架队列/去抖；P4-2 预览代理解码
   PhotoEngine 集成面板：AnalysisPanel/Basic/ColorToolsPanel/PortraitRetouchPanel/ReferenceColorPanel/IDPhotoPanel/MaskInspector
   PortraitModuleTypes.swift # P3-A：六大场景分类、20 模块枚举、大师预设定义
   PortraitModuleComponents.swift # P3-A：模块卡片（旁路/复位/HUD）、分类页签组件
@@ -225,7 +227,7 @@ Sources/PhotoAtelier/       # SwiftUI app
   PhotoCanvas.swift         # 画布、液化/修复/蒙版笔迹、2-up 并排对比、五官 HUD
   SmokeHarness.swift        # --self-test 入口
   StyleWorkflowSmokeHarness.swift # --style-self-test 入口（38 款风格契约断言）
-Tests/PhotoCoreTests/       # 791 个测试（2026-11-11；含各批新增）
+Tests/PhotoCoreTests/       # 单元测试（含 P4 新增 PreviewReferenceEquivalenceTests/PreviewAnalysisCacheTests/PreviewDecodeTests）
 Scripts/benchmark.swift     # schemaVersion 6 基准（P4-0 预览会话/风格架）
 Scripts/ui_smoke.sh         # UI 冒烟（重试/AX/哈希绑定/fast mode）
 Scripts/build_app.sh        # Release 打包
