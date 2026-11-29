@@ -107,6 +107,8 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 - 数字是 **debug 对象 + 合成语料 + 本机负载** 的管道成本，**不是 release 吞吐、不是真实画质验收**；不同阶段方法不同（如 C6 真实批量导出 3.49x vs benchmark 合成 pipeline 1.1–1.3x），引用时不要混用。
 - `previewSession` 当前只覆盖 24MP/45MP JPEG，未含 RAW 与人像 8 模块配方（合成语料无真实人脸）；`styleShelf` 不含 `NSImage`/SwiftUI/队列调度成本，`milliseconds` 不含首次预热（`warmupMilliseconds` 单独记录，`phaseMilliseconds` 含解码/烘焙/预热）。
 - 阶段耗时只在 `ATELIER_PROFILE=1|true|yes` 时记录；关闭时 `ProcessedPhoto.profile` 为 `nil`，不进入配方/清单 JSON。应用内预览与风格架时间线用 `log stream --predicate 'subsystem == "com.photoatelier.app" AND (category == "preview-timeline" OR category == "style-timeline")'` 查看。
+- **P4-1 预览路径（2026-11-29）**：`ProcessedPhoto.referenceImage` 是局部蒙版/LUT/创意效果/输出色域之前的工作图，与 `maskReferenceImage` 像素一致；预览不再重跑第二遍完整管线。风格架使用独立 utility 队列，预览结束后空闲 0.6s 才刷新，且仅在风格架/风格库可见时请求；旧缩图保留到新图到达。`PreviewAnalysisCache` 只缓存 Vision 地标（不缓存像素/蒙版），key 只含检测前阶段，按 source/lens/version 清空；导出不传缓存。
+- **P4-1 验证边界**：本机只有 CommandLineTools，未执行 `swift test`；已用 `swiftc -typecheck` 覆盖 PhotoCore/app/benchmark，并用独立 harness 实测 3 组配方参考图 `maxDelta=0.0`。真实人像 p50/p95 与拖动中 Vision 次数仍需完整 Xcode + 真实样片验收。
 
 ### 3.5 真实照片验证（本轮布局任务使用）
 
@@ -211,9 +213,10 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   FaceSemanticAnalysis / PortraitRefinement / LiquifyWarp / FaceReshape
   ColorTools/ColorCurves/ColorGrading/LensEffects
   ReferenceColorMatch / LUT* / OutputGamut / LensCorrection
+  PreviewAnalysisCache/ProcessingProfile.swift # P4-1 预览检测缓存；P4-0 阶段计时
 Sources/PhotoAtelier/       # SwiftUI app
   ContentView.swift         # 主布局：左侧库、预览、presetShelf、右侧 inspector
-  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写
+  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写；P4-1 单遍参考图与风格架队列/去抖
   PhotoEngine 集成面板：AnalysisPanel/Basic/ColorToolsPanel/PortraitRetouchPanel/ReferenceColorPanel/IDPhotoPanel/MaskInspector
   PortraitModuleTypes.swift # P3-A：六大场景分类、20 模块枚举、大师预设定义
   PortraitModuleComponents.swift # P3-A：模块卡片（旁路/复位/HUD）、分类页签组件

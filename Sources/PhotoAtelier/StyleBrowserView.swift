@@ -111,8 +111,14 @@ struct StyleBrowserView: View {
             }.font(.caption2).foregroundColor(AtelierPalette.muted)
         }
         .padding(24).frame(width: 920, height: 700).background(AtelierPalette.background)
-        .onAppear { refresh() }
-        .onDisappear { if managesRequests { previews.cancel() } }
+        .onAppear {
+            model.setStyleBrowserVisible(true)
+            refresh()
+        }
+        .onDisappear {
+            model.setStyleBrowserVisible(false)
+            if managesRequests { previews.cancel() }
+        }
         .onChange(of: visible.map(\.id)) { _ in refresh() }
         .onChange(of: model.styleReference) { _ in refresh() }
         .onChange(of: model.adjustments) { _ in refresh() }

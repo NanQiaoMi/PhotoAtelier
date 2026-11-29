@@ -139,6 +139,12 @@ final class AppModel: ObservableObject {
     /// Bounded global-adjustment reference; excludes masks, LUTs and effects.
     @Published private(set) var styleReference: CIImage?
     let stylePreviews: StylePreviewController
+    /// Advances only when the reference pixels change. The style shelf uses it
+    /// to deduplicate requests across LUT-only edits.
+    private var styleBaseToken = UUID()
+    private var stylePreviewDebounce: DispatchWorkItem?
+    private var styleShelfVisible = false
+    private var styleBrowserVisible = false
     @Published var selectedLUT = "none" {
         didSet {
             refreshNativeInspection()
@@ -269,6 +275,9 @@ final class AppModel: ObservableObject {
     // Full-source decode/inspection/export share one serial resource queue.
     // A cancelled synchronous RAW stage must finish before the next decode.
     private let previewQueue = DispatchQueue(label: "atelier.photo-processing", qos: .userInitiated)
+    /// Style cards render on their own utility queue so a 38-card refresh can
+    /// never occupy the preview queue while the user is dragging a slider.
+    private let stylePreviewQueue = DispatchQueue(label: "atelier.style-previews", qos: .utility)
     private let scanQueue = DispatchQueue(label: "atelier.scan", qos: .utility)
     private let analysisQueue = DispatchQueue(label: "atelier.analysis", qos: .userInitiated)
     private let lutQueue = DispatchQueue(label: "atelier.lut-library", qos: .userInitiated)
@@ -311,6 +320,10 @@ final class AppModel: ObservableObject {
     private var cachedContentSelections: ContentSelectionResult?
     private var cachedRegionalSuggestions: [RegionalAdjustmentSuggestion]?
     private var cachedLUTContext: LUTSemanticContext?
+    /// Preview-only landmark reuse. Accessed on previewQueue; cleared whenever
+    /// the decoded source or lens settings change (cacheKey includes both).
+    private let previewAnalysisCache = PreviewAnalysisCache()
+    private var previewAnalysisCacheSourceKey: String?
     private let libraryRootOverride: URL?
     private let preferences: UserDefaults
     private var rememberedSpaces: [String: String]
@@ -384,7 +397,7 @@ final class AppModel: ObservableObject {
         self.rememberedSpaces = preferences.dictionary(forKey: "lutColorSpaces") as? [String: String] ?? [:]
         self.isReferencePinned = referencePinStorage.hasPinnedReference
         nativeInspection = NativeInspectionController(queue: previewQueue)
-        stylePreviews = StylePreviewController(queue: previewQueue)
+        stylePreviews = StylePreviewController(queue: stylePreviewQueue)
         lutOptions = [LUTOption(id: "none", name: "原色", detail: "只做基础调整", cube: nil, path: nil)]
             + LUTCube.builtIns.map { LUTOption(id: $0.id, name: $0.name, detail: $0.detail, cube: $0.cube, path: nil,
                                                group: $0.group, recommendedIntensity: $0.recommendedIntensity, tags: $0.tags) }
@@ -481,7 +494,7 @@ final class AppModel: ObservableObject {
         repairBrushActive = false
         repairCloneSource = nil
         maskOverlayImage = nil; maskInspection = nil
-        styleReference = nil; stylePreviews.cancel()
+        resetStylePreviews()
         regionalSuggestions = []
         invalidatePortraitDetection()
         pendingPreview?.cancel(); previewToken?.cancel(); previewGate.invalidate()
@@ -789,15 +802,57 @@ final class AppModel: ObservableObject {
         rememberLUTSpace()
     }
 
+    /// True when the style shelf or its full-screen browser is on screen.
+    private var stylePreviewsVisible: Bool { styleShelfVisible || styleBrowserVisible }
+
+    func setStyleShelfVisible(_ visible: Bool) {
+        guard styleShelfVisible != visible else { return }
+        styleShelfVisible = visible
+        stylePreviewVisibilityChanged()
+    }
+
+    func setStyleBrowserVisible(_ visible: Bool) {
+        guard styleBrowserVisible != visible else { return }
+        styleBrowserVisible = visible
+        stylePreviewVisibilityChanged()
+    }
+
+    private func stylePreviewVisibilityChanged() {
+        if stylePreviewsVisible { requestStylePreviewsIfNeeded() }
+        else { cancelStylePreviewDebounce() }
+    }
+
+    private func cancelStylePreviewDebounce() {
+        stylePreviewDebounce?.cancel()
+        stylePreviewDebounce = nil
+    }
+
+    private func resetStylePreviews() {
+        cancelStylePreviewDebounce()
+        styleReference = nil
+        stylePreviews.cancel()
+    }
+
+    /// Debounced after a preview completes: dragging keeps the previous cards
+    /// on screen, and only an idle moment (0.6s) starts the 38-card refresh.
     public func requestStylePreviewsIfNeeded() {
-        guard let source = styleReference, !batchRunning, !lutOptions.isEmpty else { return }
-        stylePreviews.request(
-            source: source,
-            options: lutOptions,
-            adjustments: adjustments,
-            outputSpace: exportSettings.colorSpace,
-            colorContracts: lutColorContracts
-        )
+        cancelStylePreviewDebounce()
+        guard stylePreviewsVisible, styleReference != nil, !batchRunning, !lutOptions.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.stylePreviewsVisible, !self.batchRunning,
+                  let source = self.styleReference, !self.lutOptions.isEmpty else { return }
+            self.stylePreviews.request(
+                source: source,
+                baseToken: self.styleBaseToken,
+                options: self.lutOptions,
+                adjustments: self.adjustments,
+                outputSpace: self.exportSettings.colorSpace,
+                colorContracts: self.lutColorContracts,
+                preserveExistingImages: true
+            )
+        }
+        stylePreviewDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     func selectPhoto(_ photo: PhotoItem) {
@@ -861,7 +916,7 @@ final class AppModel: ObservableObject {
         repairBrushActive = false
         repairCloneSource = nil
         maskOverlayImage = nil; maskInspection = nil
-        styleReference = nil; stylePreviews.cancel()
+        resetStylePreviews()
         invalidatePortraitDetection()
         selectedID = photo.id
 
@@ -902,6 +957,8 @@ final class AppModel: ObservableObject {
 
     func requestPreview(immediate: Bool = false) {
         refreshNativeInspection()
+        // Start the style idle timer only after this preview completes.
+        cancelStylePreviewDebounce()
         pendingPreview?.cancel(); previewToken?.cancel()
         let generation = previewGate.begin()
         maskOverlayImage = nil; maskInspection = nil
@@ -934,6 +991,10 @@ final class AppModel: ObservableObject {
                                             String(version.contentModificationDate?.timeIntervalSince1970 ?? 0),
                                             String(version.fileSize ?? 0)]
                 let cacheKey = cacheParts.joined(separator: ":")
+                if self.previewAnalysisCacheSourceKey != cacheKey {
+                    self.previewAnalysisCache.reset()
+                    self.previewAnalysisCacheSourceKey = cacheKey
+                }
                 let loaded: LoadedPhoto
                 if self.cachedPreviewKey == cacheKey, let cached = self.cachedPreview {
                     loaded = cached
@@ -955,12 +1016,16 @@ final class AppModel: ObservableObject {
                 timeline?.end("preview.decode")
                 try token.check()
                 let small = loaded.image
+                // The engine now returns the pre-look reference as part of the
+                // single pipeline pass. `referenceSettings` only describes the
+                // inputs that can change those pixels; it is the cache key for
+                // that reference and for analyses derived from it.
                 var referenceSettings = settings
                 referenceSettings.masks = []
                 referenceSettings.creativeEffects = nil
                 referenceSettings.adaptiveLUT = nil
-                // These fields cannot affect a LUT-free, output-free reference.
-                // Canonicalize them so changing a look reuses measurements.
+                // LUT-only fields cannot affect a LUT-free reference, so
+                // canonicalize them to keep caches warm across look changes.
                 let defaults = AdjustmentSettings()
                 referenceSettings.lutIntensity = 0
                 referenceSettings.lutColorSpace = .sRGB
@@ -969,59 +1034,50 @@ final class AppModel: ObservableObject {
                 referenceSettings.protectNeutrals = defaults.protectNeutrals
                 referenceSettings.gamutCompression = defaults.gamutCompression
                 referenceSettings.colorHarmony = nil
-                timeline?.begin("preview.reference")
-                let reference: CIImage
-                if self.cachedMaskReferenceSource == cacheKey,
-                   self.cachedMaskReferenceSettings == referenceSettings,
-                   let cached = self.cachedMaskReference {
-                    reference = cached
-                } else {
-                    reference = try self.engine.maskReferenceImage(small, settings: referenceSettings, cancellation: token)
-                    self.cachedMaskReference = reference
-                    self.cachedMaskReferenceSettings = referenceSettings
-                    self.cachedMaskReferenceSource = cacheKey
-                    self.cachedMaskReferencePhotoID = photo.id
-                    self.cachedContentTargets = []
-                    self.cachedContentSelections = nil
-                    self.cachedRegionalSuggestions = nil
-                    self.cachedLUTContext = nil
-                }
-                timeline?.end("preview.reference")
-                try token.check()
+                let referenceCacheHit = self.cachedMaskReferenceSource == cacheKey
+                    && self.cachedMaskReferenceSettings == referenceSettings
+                    && self.cachedMaskReference != nil
+                let cachedReference = referenceCacheHit ? self.cachedMaskReference : nil
                 var contentTargets = Set(settings.masks.filter { $0.enabled && $0.opacity > 0 }
                     .compactMap(\.contentSelection))
                 let adaptive = settings.adaptiveLUT?.enabled == true && cube != nil && settings.lutIntensity > 0
                 if adaptive { contentTargets.insert(.faceSkin) }
-                timeline?.begin("preview.contentSelection")
-                let contentSelections: ContentSelectionResult?
-                if contentTargets.isEmpty {
-                    contentSelections = nil
-                } else if self.cachedContentTargets == contentTargets, let cached = self.cachedContentSelections {
-                    contentSelections = cached
+                let preparedSelections: ContentSelectionResult?
+                if referenceCacheHit, self.cachedContentTargets == contentTargets,
+                   let cached = self.cachedContentSelections {
+                    preparedSelections = cached
                 } else {
-                    contentSelections = try ContentSelectionAnalyzer.analyze(reference: reference, targets: contentTargets,
-                                                                              context: self.engine.context,
-                                                                              cancellation: token)
-                    try token.check()
-                    self.cachedContentTargets = contentTargets
-                    self.cachedContentSelections = contentSelections
+                    preparedSelections = nil
                 }
-                timeline?.end("preview.contentSelection")
-                timeline?.begin("preview.lutContext")
-                let lutContext: LUTSemanticContext?
-                if adaptive {
-                    if let cached = self.cachedLUTContext { lutContext = cached }
-                    else {
-                        let measured = try LUTSemanticContext.analyze(reference, cancellation: token)
-                        self.cachedLUTContext = measured; lutContext = measured
-                    }
-                } else { lutContext = nil }
-                timeline?.end("preview.lutContext")
+                let preparedLUTContext: LUTSemanticContext?
+                if referenceCacheHit, adaptive, let cached = self.cachedLUTContext {
+                    preparedLUTContext = cached
+                } else {
+                    preparedLUTContext = nil
+                }
                 timeline?.begin("preview.process")
                 let output = try self.engine.process(small, settings: settings, lut: cube, initialReport: loaded.report,
                                                      outputColorSpace: outputSpace, cancellation: token,
-                                                     preparedContentSelections: contentSelections, preparedLUTContext: lutContext)
+                                                     preparedContentSelections: preparedSelections,
+                                                     preparedLUTContext: preparedLUTContext,
+                                                     analysisCache: self.previewAnalysisCache)
                 timeline?.end("preview.process")
+                let reference = cachedReference ?? output.referenceImage
+                if !referenceCacheHit {
+                    self.cachedMaskReference = output.referenceImage
+                    self.cachedMaskReferenceSettings = referenceSettings
+                    self.cachedMaskReferenceSource = cacheKey
+                    self.cachedRegionalSuggestions = nil
+                    self.cachedLUTContext = nil
+                }
+                self.cachedMaskReferencePhotoID = photo.id
+                if !referenceCacheHit || preparedSelections == nil {
+                    self.cachedContentTargets = contentTargets
+                    self.cachedContentSelections = output.contentSelections
+                }
+                if adaptive, let measured = output.lutSemanticContext {
+                    self.cachedLUTContext = measured
+                }
                 let space = outputSpace.cgColorSpace
                 timeline?.begin("preview.beforeRender")
                 let before: CGImage
@@ -1099,8 +1155,11 @@ final class AppModel: ObservableObject {
                     self.previewBusy = false
                     if self.styleReference !== reference {
                         self.styleReference = reference
-                        self.requestStylePreviewsIfNeeded()
+                        self.styleBaseToken = UUID()
                     }
+                    // Schedule the idle refresh after every successful preview;
+                    // the controller deduplicates when nothing relevant changed.
+                    self.requestStylePreviewsIfNeeded()
                     self.enqueueAnalysis(loaded, photo: photo, key: cacheKey)
                 }
             } catch {

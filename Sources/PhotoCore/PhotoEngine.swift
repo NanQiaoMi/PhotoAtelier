@@ -423,6 +423,11 @@ public final class PhotoEngine {
                         preparedPetTargets: [PetTarget]? = nil,
                         /// Optional pre-computed sky mask for the sky enhancement stage.
                         preparedSkyMask: CIImage? = nil,
+                        /// Optional preview-only landmark cache. Callers own its
+                        /// lifetime and must reset it when the source image
+                        /// changes. Export passes `nil`, so batch output never
+                        /// reuses a previous photo's detection.
+                        analysisCache: PreviewAnalysisCache? = nil,
                         /// Optional opt-in stage timer. `nil` falls back to
                         /// `ATELIER_PROFILE=1`; a disabled profiler is a no-op.
                         /// Times are CPU intervals: lazy Core Image stages can be
@@ -467,8 +472,8 @@ public final class PhotoEngine {
                                     cancellation: cancellation)
         stageProfiler?.end("geometry")
         stageProfiler?.begin("liquify")
-        working = try applyLiquify(working, settings: settings, report: &report,
-                                   cancellation: cancellation)
+        working = try applyLiquify(working, settings: settings, analysisCache: analysisCache,
+                                   report: &report, cancellation: cancellation)
         stageProfiler?.end("liquify")
         try cancellation?.check()
 
@@ -560,8 +565,14 @@ public final class PhotoEngine {
         if let preparedMakeupFaces {
             detectedFaces = preparedMakeupFaces
         } else if needsFaceMasks {
-            detectedFaces = FaceSemanticAnalyzer.detect(in: working,
-                maxFaces: (makeupActive || multiPersonActive) ? MakeupEngine.maximumFaces : 4)
+            let maxFaces = (makeupActive || multiPersonActive) ? MakeupEngine.maximumFaces : 4
+            let key = PreviewAnalysisCache.primaryKey(settings)
+            if let cached = analysisCache?.faces(for: .primary, key: key) {
+                detectedFaces = cached
+            } else {
+                detectedFaces = FaceSemanticAnalyzer.detect(in: working, maxFaces: maxFaces)
+                analysisCache?.store(detectedFaces, for: .primary, key: key)
+            }
         } else {
             detectedFaces = []
         }
@@ -1263,7 +1274,13 @@ public final class PhotoEngine {
         stageProfiler?.end("bokeh")
         try cancellation?.check()
         // both mask stages, avoiding feedback from preceding local adjustments.
+        // This is also the public `referenceImage`: local masks, LUT, creative
+        // effects and the output gamut all run after this point, so preview
+        // callers can measure masks, suggestions and style cards on it without
+        // a second full pipeline pass. `maskReferenceImage` remains the legacy
+        // construction path and must stay pixel-identical.
         let localMaskReference = working
+        let referenceImage = localMaskReference
         var contentTargets = Set(settings.masks.filter { $0.enabled && $0.opacity > 0 }
             .compactMap(\.contentSelection))
         let adaptiveLUTActive = settings.adaptiveLUT?.enabled == true && lut != nil && settings.lutIntensity > 0
@@ -1321,6 +1338,7 @@ public final class PhotoEngine {
         stageProfiler?.end("localMasksBeforeLook")
 
         stageProfiler?.begin("lut")
+        var lutSemanticContext: LUTSemanticContext?
         if let lut, settings.lutIntensity > 0 {
             try validate(lut)
             report.lutCompatibility = LUTCompatibilityInspector.inspect(lut, colorSpace: settings.lutColorSpace)
@@ -1351,6 +1369,7 @@ public final class PhotoEngine {
             }
             if adaptiveLUTActive {
                 let semantics = try preparedLUTContext ?? LUTSemanticContext.analyze(localMaskReference, cancellation: cancellation)
+                lutSemanticContext = semantics
                 let adapted = try LUTAdaptationEngine.apply(reference: lutReference, cube: lut, settings: settings,
                     selections: contentSelections, semantics: semantics, target: outputColorSpace,
                     context: context, cancellation: cancellation, render: renderLook)
@@ -1408,6 +1427,7 @@ public final class PhotoEngine {
         stageProfiler?.end("colorTreatment")
         try cancellation?.check()
         return ProcessedPhoto(image: working, report: report, contentSelections: contentSelections,
+                              referenceImage: referenceImage, lutSemanticContext: lutSemanticContext,
                               profile: stageProfiler?.snapshot())
     }
 
@@ -2239,6 +2259,7 @@ public final class PhotoEngine {
     /// recorded in the report and warnings, never silent.
     private func applyLiquify(_ image: CIImage,
                               settings: AdjustmentSettings,
+                              analysisCache: PreviewAnalysisCache?,
                               report: inout ProcessingReport,
                               cancellation: CancellationToken?) throws -> CIImage {
         guard let liquify = settings.liquify, !liquify.isNeutral else { return image }
@@ -2246,7 +2267,14 @@ public final class PhotoEngine {
         let wantsFaceShape = !liquify.effectiveParameters.isNeutral
         var landmarks: FaceLandmarkSet?
         if wantsFaceShape {
-            landmarks = FaceSemanticAnalyzer.detect(in: working, maxFaces: 1).first
+            let key = PreviewAnalysisCache.liquifyKey(settings)
+            if let cached = analysisCache?.faces(for: .liquify, key: key) {
+                landmarks = cached.first
+            } else {
+                let faces = FaceSemanticAnalyzer.detect(in: working, maxFaces: 1)
+                analysisCache?.store(faces, for: .liquify, key: key)
+                landmarks = faces.first
+            }
         }
         if wantsFaceShape, landmarks == nil {
             let note = "未检测到可用人脸或本机 Vision 不可用，液化/美型（脸型与滑杆）已跳过；手动液化笔迹仍会应用。"

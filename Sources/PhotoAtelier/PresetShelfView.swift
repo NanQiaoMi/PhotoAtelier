@@ -71,7 +71,14 @@ struct PresetShelfView: View {
         .padding(.vertical, isExpanded ? 10 : 7)
         .background(AtelierPalette.panel.opacity(0.92))
         .onAppear {
+            model.setStyleShelfVisible(isExpanded)
             model.requestStylePreviewsIfNeeded()
+        }
+        .onDisappear {
+            model.setStyleShelfVisible(false)
+        }
+        .onChange(of: isExpanded) { expanded in
+            model.setStyleShelfVisible(expanded)
         }
         .onChange(of: model.styleReference) { _ in
             model.requestStylePreviewsIfNeeded()
