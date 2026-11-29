@@ -19,7 +19,12 @@ final class StylePreviewController: ObservableObject {
     private var token: CancellationToken?
     private var generation = UUID()
     private struct RequestKey: Equatable {
-        let source: ObjectIdentifier
+        /// Stable identity of the pre-look image. AppModel advances this only
+        /// when the reference pixels change, so LUT-only edits reuse the shelf
+        /// instead of forcing a full 38-card rerender.
+        let baseToken: UUID?
+        /// Legacy identity for direct callers that do not supply a token.
+        let source: ObjectIdentifier?
         let options: [String]
         let settings: AdjustmentSettings
         let outputSpace: OutputColorSpace
@@ -35,8 +40,12 @@ final class StylePreviewController: ObservableObject {
         lastRequest = nil
     }
 
-    func request(source: CIImage?, options: [LUTOption], adjustments: AdjustmentSettings,
-                 outputSpace: OutputColorSpace, colorContracts: [String: String] = [:]) {
+    /// `preserveExistingImages` is used by the idle-refresh path: during a drag
+    /// the previous cards stay visible until replacements arrive. Direct callers
+    /// keep the historical clear-on-new-request behavior.
+    func request(source: CIImage?, baseToken: UUID? = nil, options: [LUTOption], adjustments: AdjustmentSettings,
+                 outputSpace: OutputColorSpace, colorContracts: [String: String] = [:],
+                 preserveExistingImages: Bool = false) {
         guard let source = source, !options.isEmpty else { cancel(); return }
         var style = AdjustmentSettings()
         let remembered = colorContracts.filter { contract in options.contains { $0.id == contract.key } }
@@ -48,13 +57,21 @@ final class StylePreviewController: ObservableObject {
         style.colorHarmony = adjustments.colorHarmony
         style.creativeEffects = adjustments.creativeEffects
         style.adaptiveLUT = adjustments.adaptiveLUT
-        let key = RequestKey(source: ObjectIdentifier(source), options: options.map(\.id), settings: style,
+        let key = RequestKey(baseToken: baseToken,
+                             source: baseToken == nil ? ObjectIdentifier(source) : nil,
+                             options: options.map(\.id), settings: style,
                              outputSpace: outputSpace, spaces: remembered)
         guard lastRequest != key else { return }
-        cancel(); lastRequest = key
+        // A new request supersedes the in-flight cards, but keeps the previous
+        // thumbnails on screen until replacements arrive. Only `cancel()` clears
+        // them (photo change or the shelf closing).
+        token?.cancel()
+        generation = UUID()
+        if !preserveExistingImages { images = [:] }
         let token = CancellationToken(); self.token = token
         let generation = self.generation
-        busy = true; total = options.count
+        lastRequest = key
+        busy = true; completed = 0; total = options.count; cardErrors = [:]; error = nil
         let timeline = ProcessingProfiler.optional()
         timeline?.begin("style.shelf")
         queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in

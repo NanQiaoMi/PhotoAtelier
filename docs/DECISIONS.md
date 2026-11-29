@@ -47,3 +47,15 @@
 - **背景**：`CIRAWFilter` 拥有 Apple 官方 demosaic 与相机色彩标定，但旧 macOS 上缺失新型号相机支持；macOS 13 deployment target 亦无法使用仅 macOS 27 才提供的系统 CoreML 降噪（`decoderVersion = .version9`）。
 - **决策**（`docs/raw-engine-evaluation.md`）：保持 `CIRAWFilter` 为主解码器，仅在失败时回退到随包动态链接的 `LibRaw 0.21.5`（LGPL-2.1，跟随 Lensfun 分发合规模式），并在 `analysis.decoder` 中如实标注 `"LibRaw"`；CoreML 降噪本期不做。
 - **阻塞**：待获取 1–3 张真机 RAW 样片或确认目标相机型号后解锁实施。
+
+---
+
+## ADR-006：预览采用单遍参考图 + 仅地标的检测缓存，导出路径不参与
+
+- **背景**：P4-0 基线确认预览在参数变化时会先跑 `maskReferenceImage`、再跑完整 `process`，两遍管线各自可能触发 Vision 人脸检测；同时 38 张风格缩图与预览共用同一条串行队列。直接对导出管线做缓存会带来「预览/导出不一致」与旧配方像素风险。
+- **决策**（P4-1，`perf/p4-1-preview-pipeline`）：
+  1. `ProcessedPhoto.referenceImage` 固定为 `applyLocalMask` 之前的工作图，语义与 `maskReferenceImage` 相同；预览复用它做蒙版检查、区域建议、风格缩图，导出忽略该字段。`maskReferenceImage` 保留为兼容 API 与像素基线。
+  2. `PreviewAnalysisCache` 只在预览调用方传入。缓存值仅为 `FaceLandmarkSet`（不存像素、不存语义蒙版）；`liquifyKey` 只覆盖基础影调/几何，`primaryKey` 再覆盖液化/调色工具/镜头效果/修复画笔，makeup/multiPerson 只取影响检测人脸上限的布尔值。
+  3. 缓存生命周期由 AppModel 按照片持有，`cacheKey`（路径 + 镜头设置 + 修改时间 + 文件大小）变化时清空；导出与批量不传缓存，始终重新检测。
+  4. 风格架使用独立 utility 串行队列；预览结束后 0.6s 空闲才请求缩图，且只有风格架展开或风格库打开时才请求。新请求保留旧缩图直到替换图到达；`baseToken` 只在参考图像素变化时推进。
+- **影响**：拖动人像/妆容/表情等检测之后的滑杆时，重复帧只复用首次检测；只有影调、几何、液化、调色工具、镜头效果或修复画笔等检测输入变化时才重新检测。风格缩图不再抢占预览队列，也不再在拖动过程中反复取消/重排。参考图、缓存与 LUT 语义上下文均为 ephemeral，不进入配方/清单 JSON；导出像素路径不变。

@@ -1,7 +1,7 @@
 # P4 性能优化与 R9 人像自然度补全计划
 
 **日期**：2026-11-29
-**状态**：P4-0 代码已实现，本机 debug 基线已跑通（方差见 §5.2）；待完整 Xcode 环境跑全量测试；其余阶段仍为方案
+**状态**：P4-0、P4-1 代码已实现（P4-1 单遍参考图/风格架解耦/检测缓存），本机类型检查与像素等价 harness 已跑通；待完整 Xcode 环境跑全量测试与真实人像性能验收；其余阶段仍为方案
 **基线**：`origin/main` `b0b03a6` + R8（PR #9，CI 实测 **820/820** 测试全绿，待合并）
 **关联文档**：[AGENTS.md](../AGENTS.md)、[DECISIONS.md](DECISIONS.md)、[P2 人像自然度差距分析](p2-face-naturalness-gap-analysis.md)、[开发交接](development-handover.md)
 
@@ -177,6 +177,32 @@ artifacts/p4-0-verify/benchmark/benchmark artifacts/p4-0-verify/benchmark/benchm
 - 参考图语义偏差会影响局部蒙版 → 用像素等价测试兜底。
 - 缓存 key 漏字段 → 预览与导出一致性测试 + 只在预览启用。
 - 风格缩图短暂陈旧 → 明确「空闲后刷新」的产品语义，并在 UI 上保留旧缩图而非空白。
+
+**实现记录（2026-11-29，分支 `perf/p4-1-preview-pipeline`）**：
+
+| 文件 | 改动 |
+|---|---|
+| `Sources/PhotoCore/Models.swift` | `ProcessedPhoto.referenceImage`（默认等于 `image`）与 `lutSemanticContext`；两者均为 ephemeral，不进入配方/清单 JSON |
+| `Sources/PhotoCore/PhotoEngine.swift` | 在 `localMaskReference = working` 处保存 `referenceImage`；可选 `analysisCache` 参数；液化检测与主检测先查缓存再调 Vision；`process` 返回 LUT 语义上下文供下次预览复用 |
+| `Sources/PhotoCore/PreviewAnalysisCache.swift`（新增） | 预览专用地标缓存；`liquifyKey` 只含基础影调 + 几何，`primaryKey` 再加液化/调色工具/镜头效果/修复画笔；makeup/multiPerson 只取布尔值（影响检测人脸上限）；只存 `FaceLandmarkSet`，不存像素/蒙版 |
+| `Sources/PhotoAtelier/AppModel.swift` | 删除 `maskReferenceImage` 第二遍调用，改用 `output.referenceImage`；参考图/内容选区/区域建议缓存沿用 source+lens+version key；LUT 语义上下文改由引擎回传；预览源变化时清空检测缓存；风格架独立 utility 队列、0.6s 空闲去抖、`styleBaseToken` 与可见性门控 |
+| `Sources/PhotoAtelier/StylePreviewController.swift` | 请求 key 改用稳定 `baseToken`（无 token 的旧调用仍按 source 去重）；新请求只取消旧 token，不清空已有缩图；新增 `preserveExistingImages` 保留直接调用方的旧语义 |
+| `Sources/PhotoAtelier/PresetShelfView.swift` | 按展开/收起与出现/消失上报可见性 |
+| `Sources/PhotoAtelier/StyleBrowserView.swift` | 全屏风格库出现/消失上报可见性 |
+| `Tests/PhotoCoreTests/PreviewReferenceEquivalenceTests.swift`（新增） | 3 组配方（全局/局部蒙版+LUT+创意效果/语义蒙版）断言 `process(...).referenceImage` 与 `maskReferenceImage(...)` 逐像素一致（≤1e-6），并覆盖默认 `referenceImage == image` |
+| `Tests/PhotoCoreTests/PreviewAnalysisCacheTests.swift`（新增） | 命中/跨 scope 隔离/重置/空结果缓存；portrait 强度不失效、基础影调/几何/调色/镜头/液化失效；makeup/multiPerson 只按布尔值失效 |
+
+**本机验证（CommandLineTools，无完整 Xcode）**：
+- `swiftc -typecheck`：PhotoCore、PhotoAtelier app、benchmark 均 `exit 0`；两个新增测试文件用 XCTest stub 做类型检查 `exit 0`。
+- 独立 harness 实测 3 组配方：`referenceImage` 与 `maskReferenceImage` 的 `maxDelta` 均为 **0.0**（extent 64×48）；缓存 harness 也确认主检测/液化检测结果写入、portrait 强度不失效、影调变化失效。
+- **未执行 `swift test`**：本机只有 CommandLineTools，不含 XCTest；正式全量测试与 `swift build` 仍需完整 Xcode / CI。
+
+**与方案的偏差（如实记录）**：
+- 三块改动（1a/1b/1c）落在同一分支/提交序列，便于一次验证；计划 §7 原本拆成 3 个 PR。
+- `referenceImage` 由完整 settings 的单遍管线产生，而不是重跑 `referenceSettings`。两者在参考点之前消费的字段集合相同，已用像素等价测试覆盖；`maskReferenceImage` 保留为兼容 API/测试基线。
+- P4-1c 只缓存几何地标，不缓存 `FaceSemanticMaskSet`：语义蒙版每次由缓存地标重新生成，避免保留像素图；代价是蒙版生成仍会执行，但 Vision 检测不再重复。
+- 风格架请求由 AppModel 统一加 0.6s 去抖；控制器内原有 0.15s 启动延迟保留，合计约 0.75s。直接调用 `StylePreviewController` 的 smoke/测试路径不受去抖影响。
+- **性能验收尚未完成**：本机没有真实人像样片与可运行 app，无法测「人像 8 模块 p50/p95 下降 ≥40%/35%」与「拖动中 Vision ≤1 次」的端到端数字；需要在完整 Xcode + 真实样片上用 `ATELIER_PROFILE=1` 时间线复测。`Scripts/benchmark.swift` 的 `previewSession` 不经过 AppModel 双跑路径，不能直接证明本次收益。
 
 ---
 
@@ -421,6 +447,8 @@ artifacts/p4-0-verify/benchmark/benchmark artifacts/p4-0-verify/benchmark/benchm
 | W5 | `feat/r9-3-real-photo-harness` | 实拍指标与画廊 | 否 |
 | W5 | `perf/p4-5-benchmark-gate` | release benchmark + CI 记录 | 否 |
 
+> 实现记录：P4-1a/1b/1c 三块已在 `perf/p4-1-preview-pipeline` 合并落地（单遍参考图 + 风格架解耦 + 检测缓存），便于一次做像素/缓存/队列验证；后续如需缩小评审面，可按文件边界拆成三个 PR。
+>
 > 每个 PR 仍按项目纪律：定向测试 → 全量 `make check` → 包校验（如涉及打包）→ 更新 release notes。
 
 ---

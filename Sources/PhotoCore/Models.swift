@@ -3467,12 +3467,25 @@ public struct ProcessedPhoto {
     public let report: ProcessingReport
     /// Ephemeral coverage is shared within this photo's preview; never encoded in recipes/reports.
     public let contentSelections: ContentSelectionResult?
+    /// Working image captured before local masks, LUT, creative effects and the
+    /// output gamut step. It has the same pixels `maskReferenceImage` returns,
+    /// so preview callers can reuse it for mask inspection, regional
+    /// suggestions and style cards instead of running the pipeline twice.
+    /// Export callers ignore it; retaining it costs no extra rendering.
+    public let referenceImage: CIImage
+    /// Semantic context measured while adapting a LUT. Supplied back to the
+    /// next preview so an unchanged reference does not run Vision again.
+    /// Ephemeral, never encoded.
+    public let lutSemanticContext: LUTSemanticContext?
     /// Opt-in stage timings. `nil` unless a `ProcessingProfiler` was supplied to
     /// `PhotoEngine.process` or `ATELIER_PROFILE` was enabled. Never encoded.
     public let profile: ProcessingProfile?
     public init(image: CIImage, report: ProcessingReport, contentSelections: ContentSelectionResult? = nil,
+                referenceImage: CIImage? = nil, lutSemanticContext: LUTSemanticContext? = nil,
                 profile: ProcessingProfile? = nil) {
         self.image = image; self.report = report; self.contentSelections = contentSelections
+        self.referenceImage = referenceImage ?? image
+        self.lutSemanticContext = lutSemanticContext
         self.profile = profile
     }
 }
