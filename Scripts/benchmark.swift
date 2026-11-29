@@ -40,6 +40,11 @@
 // - schemaVersion 5 adds 24MP (6000x4000 full-frame sensor) fixtures, exercises
 //   P1-F enhanced makeup stages in the makeup probe, and records 24MP full-frame
 //   pipeline timing, concurrency speedup, and peak RSS.
+// - schemaVersion 6 (P4-0) adds "previewSession" (one 1500px proxy bake, the
+//   first frame, then 10 exposure/contrast steps with opt-in engine stage
+//   timings) and "styleShelf" (the app's 38 cards: no-LUT + every built-in and
+//   film LUT at 240px). Both are headless pipeline probes; SwiftUI/AppKit
+//   drawing and queue contention stay out of scope.
 //
 // Compile against already-built PhotoCore objects (same approach as
 // docs/adaptive-detail.md:62). From the repository root:
@@ -47,12 +52,12 @@
 //   BIN="$(swift build --show-bin-path)"   # e.g. .build/x86_64-apple-macosx/debug
 //   swiftc -I "$BIN" -I "$BIN/CLensfunBridge.build" Scripts/benchmark.swift \
 //     "$BIN"/PhotoCore.build/*.o "$BIN"/CLensfunBridge.build/CLensfunBridge.c.o \
-//     -o artifacts/p1g-performance-verify/benchmark/benchmark
-//   artifacts/p1g-performance-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
+//     -o artifacts/p4-0-verify/benchmark/benchmark
+//   artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 // The object layout is SwiftPM's standard debug layout; --show-bin-path keeps the
 // command portable across architectures and custom scratch directories.
 //
-// Output defaults to artifacts/p1g-performance-verify/benchmark/benchmark.json and all
+// Output defaults to artifacts/p4-0-verify/benchmark/benchmark.json and all
 // generated inputs/exports stay under artifacts/ (gitignored). Input photographs
 // outside the synthetic corpus are never read.
 
@@ -74,8 +79,8 @@ guard manager.fileExists(atPath: root.appendingPathComponent("Package.swift").pa
     FileHandle.standardError.write(Data("benchmark: run from the repository root (Package.swift not found in \(root.path))\n".utf8))
     exit(2)
 }
-let outputURL = URL(fileURLWithPath: arguments.count > 1 ? arguments[1] : "artifacts/p1g-performance-verify/benchmark/benchmark.json")
-let workRoot = URL(fileURLWithPath: arguments.count > 2 ? arguments[2] : "artifacts/p1g-performance-verify/benchmark", isDirectory: true)
+let outputURL = URL(fileURLWithPath: arguments.count > 1 ? arguments[1] : "artifacts/p4-0-verify/benchmark/benchmark.json")
+let workRoot = URL(fileURLWithPath: arguments.count > 2 ? arguments[2] : "artifacts/p4-0-verify/benchmark", isDirectory: true)
 let corpusRoot = workRoot.appendingPathComponent("corpus", isDirectory: true)
 let runStamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
 let exportRoot = workRoot.appendingPathComponent("export-\(runStamp)", isDirectory: true)
@@ -225,7 +230,8 @@ func benchmarkSettings() -> AdjustmentSettings {
     return settings
 }
 
-func previewProxy(_ loaded: LoadedPhoto, engine: PhotoEngine, settings: AdjustmentSettings) throws -> CGImage {
+func previewProxy(_ loaded: LoadedPhoto, engine: PhotoEngine, settings: AdjustmentSettings,
+                  profiler: ProcessingProfiler? = nil) throws -> (image: CGImage, profile: ProcessingProfile?) {
     let extent = loaded.image.extent
     let scale = min(1, 1500 / max(extent.width, extent.height))
     let scaled = loaded.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -235,14 +241,58 @@ func previewProxy(_ loaded: LoadedPhoto, engine: PhotoEngine, settings: Adjustme
                                                    colorSpace: working, deferred: false) else {
         throw AtelierError.imageRead("预览代理烘焙失败")
     }
-    let processed = try engine.process(CIImage(cgImage: baked), settings: settings, lut: nil)
+    let processed = try engine.process(CIImage(cgImage: baked), settings: settings, lut: nil,
+                                       profiler: profiler)
     let outputBounds = processed.image.extent.integral
     guard let rendered = engine.context.createCGImage(processed.image, from: outputBounds, format: .RGBA8,
                                                       colorSpace: CGColorSpace(name: CGColorSpace.sRGB),
                                                       deferred: false) else {
         throw AtelierError.imageRead("预览代理渲染失败")
     }
-    return rendered
+    return (rendered, processed.profile)
+}
+
+/// Bakes the 1500px proxy once and then runs the engine repeatedly, mirroring a
+/// short slider session without re-decoding the source each time.
+func previewSessionSample(_ loaded: LoadedPhoto, engine: PhotoEngine,
+                          base: AdjustmentSettings) throws -> (firstFrameMS: Double,
+                                                               stepMilliseconds: [Double],
+                                                               profile: ProcessingProfile?) {
+    let extent = loaded.image.extent
+    let scale = min(1, 1500 / max(extent.width, extent.height))
+    let scaled = loaded.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    let working = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+    guard let baked = engine.context.createCGImage(scaled, from: scaled.extent.integral, format: .RGBAh,
+                                                   colorSpace: working, deferred: false) else {
+        throw AtelierError.imageRead("预览会话代理烘焙失败")
+    }
+    let source = CIImage(cgImage: baked)
+
+    func render(_ settings: AdjustmentSettings, profiler: ProcessingProfiler?) throws -> ProcessingProfile? {
+        let processed = try engine.process(source, settings: settings, lut: nil, profiler: profiler)
+        let bounds = processed.image.extent.integral
+        guard engine.context.createCGImage(processed.image, from: bounds, format: .RGBA8,
+                                           colorSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                           deferred: false) != nil else {
+            throw AtelierError.imageRead("预览会话渲染失败")
+        }
+        return processed.profile
+    }
+
+    let firstStart = CFAbsoluteTimeGetCurrent()
+    let profile = try render(base, profiler: ProcessingProfiler(enabled: true))
+    let firstFrameMS = milliseconds(since: firstStart)
+
+    var stepMilliseconds: [Double] = []
+    for index in 0..<10 {
+        var settings = base
+        settings.exposureEV = base.exposureEV + Double(index - 5) * 0.04
+        settings.contrast = base.contrast + Double(index - 5) * 0.008
+        let start = CFAbsoluteTimeGetCurrent()
+        _ = try render(settings, profiler: nil)
+        stepMilliseconds.append(milliseconds(since: start))
+    }
+    return (firstFrameMS, stepMilliseconds, profile)
 }
 
 // MARK: - P1 capability probes (headless, real PhotoCore engines)
@@ -613,7 +663,7 @@ do {
         let start = CFAbsoluteTimeGetCurrent()
         do {
             let loaded = try PhotoLoader.load(url: url, lensCorrection: false)
-            let rendered = try previewProxy(loaded, engine: engine, settings: settings)
+            let rendered = try previewProxy(loaded, engine: engine, settings: settings).image
             previewedCount += 1
             previewRows.append([
                 "file": spec.filename,
@@ -633,6 +683,114 @@ do {
         "rssAfterBytes": currentMemory().residentBytes,
         "note": "headless decode -> 1500px bake -> PhotoEngine.process -> RGBA8 render; not SwiftUI drawing",
     ] as [String: Any]
+
+    // 4b. P4-0 preview session: one proxy bake, first frame, then slider steps.
+    let sessionSpecs = [CorpusSpec(longEdge: 6000, format: "jpeg"),
+                        CorpusSpec(longEdge: 8192, format: "jpeg")]
+    let sessionStart = CFAbsoluteTimeGetCurrent()
+    var sessionRows: [[String: Any]] = []
+    var sessionCount = 0
+    for spec in sessionSpecs {
+        let url = corpusRoot.appendingPathComponent(spec.filename)
+        do {
+            let loaded = try PhotoLoader.load(url: url, lensCorrection: false)
+            let sample = try previewSessionSample(loaded, engine: engine, base: settings)
+            let sortedSteps = sample.stepMilliseconds.sorted()
+            let medianStep = sortedSteps.isEmpty ? 0 : sortedSteps[sortedSteps.count / 2]
+            sessionCount += 1
+            var row: [String: Any] = [
+                "file": spec.filename,
+                "firstFrameMilliseconds": sample.firstFrameMS,
+                "stepMilliseconds": sample.stepMilliseconds,
+                "medianStepMilliseconds": medianStep,
+            ]
+            if let profile = sample.profile {
+                row["profile"] = [
+                    "totalMilliseconds": profile.totalMilliseconds,
+                    "stageMilliseconds": profile.stageMilliseconds,
+                ] as [String: Any]
+            }
+            sessionRows.append(row)
+        } catch {
+            failures.append("preview session failed for \(spec.filename): \(error.localizedDescription)")
+            sessionRows.append(["file": spec.filename, "error": error.localizedDescription])
+        }
+    }
+    phaseRows["previewSession"] = [
+        "milliseconds": milliseconds(since: sessionStart),
+        "perImage": sessionRows,
+        "rssAfterBytes": currentMemory().residentBytes,
+        "note": "one 1500px bake + first frame, then 10 exposure/contrast steps; firstFrame/step include the RGBA8 render, while profile stages are CPU intervals inside PhotoEngine.process and exclude lazy GPU execution; not SwiftUI drawing",
+    ] as [String: Any]
+
+    // 4c. P4-0 style shelf: the 240px LUT comparison rasters. The app also
+    // renders a "none" card, so include it to match the 38-card shelf.
+    let stylePresets = LUTCube.builtIns + FilmLUTCatalog.presets
+    var styleLUTs: [(id: String, cube: LUTCube?)] = [(id: "none", cube: nil)]
+    styleLUTs.append(contentsOf: stylePresets.map { (id: $0.id, cube: Optional($0.cube)) })
+    let stylePhaseStart = CFAbsoluteTimeGetCurrent()
+    var styleRows: [[String: Any]] = []
+    var styleCount = 0
+    do {
+        let spec = CorpusSpec(longEdge: 6000, format: "jpeg")
+        let loaded = try PhotoLoader.load(url: corpusRoot.appendingPathComponent(spec.filename),
+                                          lensCorrection: false)
+        let extent = loaded.image.extent
+        let scale = min(1, 240 / max(extent.width, extent.height))
+        let scaled = loaded.image
+            .transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: .init(scaleX: scale, y: scale))
+        guard let baked = engine.context.createCGImage(scaled, from: scaled.extent, format: .RGBAh,
+                                                       colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
+                                                       deferred: false) else {
+            throw AtelierError.imageRead("风格缩图烘焙失败")
+        }
+        let source = CIImage(cgImage: baked)
+        var styleSettings = AdjustmentSettings()
+        styleSettings.lutIntensity = settings.lutIntensity
+        styleSettings.preserveLuminance = settings.preserveLuminance
+        styleSettings.protectSkin = settings.protectSkin
+        styleSettings.protectNeutrals = settings.protectNeutrals
+        styleSettings.gamutCompression = settings.gamutCompression
+
+        func renderStyle(_ cube: LUTCube?) throws {
+            let output = try engine.process(source, settings: styleSettings, lut: cube)
+            let bounds = output.image.extent.integral
+            guard engine.context.createCGImage(output.image, from: bounds, format: .RGBA8,
+                                               colorSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                               deferred: false) != nil else {
+                throw AtelierError.imageRead("风格缩图渲染失败")
+            }
+        }
+
+        // Separate first-use shader/context warm-up from the repeatable shelf cost.
+        let styleWarmupStart = CFAbsoluteTimeGetCurrent()
+        try renderStyle(styleLUTs.first?.cube)
+        let styleWarmupMS = milliseconds(since: styleWarmupStart)
+        let styleTimedStart = CFAbsoluteTimeGetCurrent()
+        for preset in styleLUTs {
+            let start = CFAbsoluteTimeGetCurrent()
+            try renderStyle(preset.cube)
+            styleCount += 1
+            styleRows.append(["id": preset.id, "milliseconds": milliseconds(since: start)])
+        }
+        phaseRows["styleShelf"] = [
+            "milliseconds": milliseconds(since: styleTimedStart),
+            "phaseMilliseconds": milliseconds(since: stylePhaseStart),
+            "warmupMilliseconds": styleWarmupMS,
+            "presets": styleRows,
+            "presetCount": styleLUTs.count,
+            "rssAfterBytes": currentMemory().residentBytes,
+            "note": "none + all built-in + film LUT presets on one 240px proxy; warmup is recorded separately; mirrors StylePreviewController's per-card engine.process; not NSImage/SwiftUI drawing",
+        ] as [String: Any]
+    } catch {
+        failures.append("style shelf failed: \(error.localizedDescription)")
+        phaseRows["styleShelf"] = [
+            "milliseconds": milliseconds(since: stylePhaseStart),
+            "presetCount": styleLUTs.count,
+            "rssAfterBytes": currentMemory().residentBytes,
+        ] as [String: Any]
+    }
 
     // 5. P1 color tools + lens effects at full resolution (headless).
     let colorToolsStart = CFAbsoluteTimeGetCurrent()
@@ -1072,6 +1230,8 @@ do {
     if importedCount != corpusSpecs.count { failures.append("import covered \(importedCount)/\(corpusSpecs.count) fixtures") }
     if analyzedCount != corpusSpecs.count { failures.append("analysis covered \(analyzedCount)/\(corpusSpecs.count) fixtures") }
     if previewedCount != corpusSpecs.count { failures.append("preview covered \(previewedCount)/\(corpusSpecs.count) fixtures") }
+    if sessionCount != sessionSpecs.count { failures.append("preview session phase covered \(sessionCount)/\(sessionSpecs.count) fixtures") }
+    if styleCount != styleLUTs.count { failures.append("style shelf phase covered \(styleCount)/\(styleLUTs.count) cards") }
     if colorToolsCount != corpusSpecs.count { failures.append("color tools phase covered \(colorToolsCount)/\(corpusSpecs.count) fixtures") }
     if liquifyCount != liquifySpecs.count { failures.append("liquify phase covered \(liquifyCount)/\(liquifySpecs.count) fixtures") }
     if watermarkCount != corpusSpecs.count { failures.append("watermark phase covered \(watermarkCount)/\(corpusSpecs.count) fixtures") }
@@ -1086,7 +1246,7 @@ do {
     let peak = peakResidentBytes()
     let totalMS = milliseconds(since: processStart)
     var report: [String: Any] = [
-        "schemaVersion": 5,
+        "schemaVersion": 6,
         "generatedAt": ISO8601DateFormatter().string(from: Date()),
         "command": arguments.joined(separator: " "),
         "workRoot": workRoot.path,
@@ -1125,6 +1285,9 @@ do {
             "P1-C parallelBatch compares serial vs bounded-parallel runs of the same CPU-bound synthetic pipeline; the speedup depends on debug objects, machine load and synthetic data, and is not release throughput",
             "schemaVersion 4 adds the P1-C phases; P0/P1/P1-B phases keep their earlier meaning",
             "schemaVersion 5 adds 24MP (6000x4000 full-frame sensor) fixtures, exercises P1-F enhanced makeup, and records 24MP pipeline timing/memory metrics; earlier phases keep their meaning",
+            "P4-0 previewSession reuses one 1500px proxy bake and then runs 10 exposure/contrast steps; stage timings are opt-in profiler output and do not include SwiftUI/AppKit drawing or preview-queue contention",
+            "P4-0 styleShelf processes the app's 38 cards (none + every built-in and film LUT) on one 240px proxy; it measures the real engine cost per card but not NSImage creation, SwiftUI layout or style-queue scheduling",
+            "schemaVersion 6 adds the P4-0 phases; earlier phases keep their meaning",
         ],
     ]
     if !failures.isEmpty { report["failures"] = failures }

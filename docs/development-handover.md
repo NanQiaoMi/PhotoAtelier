@@ -99,12 +99,14 @@ swift build -j 2
 BIN="$(swift build --show-bin-path)"
 swiftc -I "$BIN" -I "$BIN/CLensfunBridge.build" Scripts/benchmark.swift \
   "$BIN"/PhotoCore.build/*.o "$BIN"/CLensfunBridge.build/CLensfunBridge.c.o \
-  -o artifacts/p1c-c7-verify/benchmark/benchmark
-artifacts/p1c-c7-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
+  -o artifacts/p4-0-verify/benchmark/benchmark
+artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 ```
 
-- `schemaVersion 4`：P0 阶段 + P1（调色/镜头效果、液化、水印）+ P1-B（matting/background、repairBrush、deliveryPage）+ P1-C（qualityAnalysis、makeup、parallelBatch 串行 vs 并行）。
+- `schemaVersion 6`：P0 阶段 + P1（调色/镜头效果、液化、水印）+ P1-B（matting/background、repairBrush、deliveryPage）+ P1-C（qualityAnalysis、makeup、parallelBatch 串行 vs 并行）+ P4-0（`previewSession` 1500px 首帧与 10 次滑杆步进、`styleShelf` 38 张卡片：none + 37 个 LUT 的 240px 渲染）。
 - 数字是 **debug 对象 + 合成语料 + 本机负载** 的管道成本，**不是 release 吞吐、不是真实画质验收**；不同阶段方法不同（如 C6 真实批量导出 3.49x vs benchmark 合成 pipeline 1.1–1.3x），引用时不要混用。
+- `previewSession` 当前只覆盖 24MP/45MP JPEG，未含 RAW 与人像 8 模块配方（合成语料无真实人脸）；`styleShelf` 不含 `NSImage`/SwiftUI/队列调度成本，`milliseconds` 不含首次预热（`warmupMilliseconds` 单独记录，`phaseMilliseconds` 含解码/烘焙/预热）。
+- 阶段耗时只在 `ATELIER_PROFILE=1|true|yes` 时记录；关闭时 `ProcessedPhoto.profile` 为 `nil`，不进入配方/清单 JSON。应用内预览与风格架时间线用 `log stream --predicate 'subsystem == "com.photoatelier.app" AND (category == "preview-timeline" OR category == "style-timeline")'` 查看。
 
 ### 3.5 真实照片验证（本轮布局任务使用）
 
@@ -221,7 +223,7 @@ Sources/PhotoAtelier/       # SwiftUI app
   SmokeHarness.swift        # --self-test 入口
   StyleWorkflowSmokeHarness.swift # --style-self-test 入口（38 款风格契约断言）
 Tests/PhotoCoreTests/       # 791 个测试（2026-11-11；含各批新增）
-Scripts/benchmark.swift     # schemaVersion 4 基准
+Scripts/benchmark.swift     # schemaVersion 6 基准（P4-0 预览会话/风格架）
 Scripts/ui_smoke.sh         # UI 冒烟（重试/AX/哈希绑定/fast mode）
 Scripts/build_app.sh        # Release 打包
 Scripts/verify_app.py       # 包校验

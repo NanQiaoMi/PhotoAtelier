@@ -3467,8 +3467,13 @@ public struct ProcessedPhoto {
     public let report: ProcessingReport
     /// Ephemeral coverage is shared within this photo's preview; never encoded in recipes/reports.
     public let contentSelections: ContentSelectionResult?
-    public init(image: CIImage, report: ProcessingReport, contentSelections: ContentSelectionResult? = nil) {
+    /// Opt-in stage timings. `nil` unless a `ProcessingProfiler` was supplied to
+    /// `PhotoEngine.process` or `ATELIER_PROFILE` was enabled. Never encoded.
+    public let profile: ProcessingProfile?
+    public init(image: CIImage, report: ProcessingReport, contentSelections: ContentSelectionResult? = nil,
+                profile: ProcessingProfile? = nil) {
         self.image = image; self.report = report; self.contentSelections = contentSelections
+        self.profile = profile
     }
 }
 

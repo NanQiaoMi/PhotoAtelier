@@ -1,10 +1,13 @@
 import AppKit
 import Combine
 import CoreImage
+import os
 import PhotoCore
 
 /// Small comparison rasters only. Full previews and exports keep their normal pipeline.
 final class StylePreviewController: ObservableObject {
+    private static let timingLog = Logger(subsystem: "com.photoatelier.app",
+                                          category: "style-timeline")
     @Published private(set) var images: [String: NSImage] = [:]
     @Published private(set) var busy = false
     @Published private(set) var error: String?
@@ -52,6 +55,8 @@ final class StylePreviewController: ObservableObject {
         let token = CancellationToken(); self.token = token
         let generation = self.generation
         busy = true; total = options.count
+        let timeline = ProcessingProfiler.optional()
+        timeline?.begin("style.shelf")
         queue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self = self, !token.isCancelled else { return }
             do {
@@ -78,14 +83,16 @@ final class StylePreviewController: ObservableObject {
                 } else { selections = nil; semantics = nil }
                 self.renderNext(0, source: small, options: options, settings: style,
                                 space: outputSpace, spaces: remembered, selections: selections,
-                                semantics: semantics, token: token, generation: generation)
+                                semantics: semantics, token: token, generation: generation,
+                                timeline: timeline)
             } catch { self.fail(error, token: token, generation: generation) }
         }
     }
 
     private func renderNext(_ index: Int, source: CIImage, options: [LUTOption], settings: AdjustmentSettings,
                             space: OutputColorSpace, spaces: [String: String], selections: ContentSelectionResult?,
-                            semantics: LUTSemanticContext?, token: CancellationToken, generation: UUID) {
+                            semantics: LUTSemanticContext?, token: CancellationToken, generation: UUID,
+                            timeline: ProcessingProfiler?) {
         // One card per queue job lets current-photo work enter between cards.
         queue.async { [weak self] in
             guard let self = self, !token.isCancelled else { return }
@@ -105,6 +112,7 @@ final class StylePreviewController: ObservableObject {
                     try token.check()
                     return raster
                 }
+                self.finishShelfIfNeeded(index, options: options, timeline: timeline)
                 DispatchQueue.main.async {
                     guard self.generation == generation, !token.isCancelled else { return }
                     self.images[options[index].id] = NSImage(cgImage: cg, size: .zero)
@@ -112,9 +120,11 @@ final class StylePreviewController: ObservableObject {
                     if index + 1 == options.count { self.busy = false }
                     else { self.renderNext(index + 1, source: source, options: options, settings: settings,
                                           space: space, spaces: spaces, selections: selections,
-                                          semantics: semantics, token: token, generation: generation) }
+                                          semantics: semantics, token: token, generation: generation,
+                                          timeline: timeline) }
                 }
             } catch {
+                self.finishShelfIfNeeded(index, options: options, timeline: timeline)
                 DispatchQueue.main.async {
                     guard self.generation == generation, !token.isCancelled else { return }
                     self.cardErrors[options[index].id] = error.localizedDescription
@@ -122,10 +132,17 @@ final class StylePreviewController: ObservableObject {
                     if index + 1 == options.count { self.busy = false }
                     else { self.renderNext(index + 1, source: source, options: options, settings: settings,
                                           space: space, spaces: spaces, selections: selections,
-                                          semantics: semantics, token: token, generation: generation) }
+                                          semantics: semantics, token: token, generation: generation,
+                                          timeline: timeline) }
                 }
             }
         }
+    }
+
+    private func finishShelfIfNeeded(_ index: Int, options: [LUTOption], timeline: ProcessingProfiler?) {
+        guard index + 1 == options.count, let timeline else { return }
+        timeline.end("style.shelf")
+        Self.timingLog.info("style \(timeline.snapshot().summary, privacy: .public) cards=\(options.count, privacy: .public)")
     }
 
     private func fail(_ error: Error, token: CancellationToken, generation: UUID) {

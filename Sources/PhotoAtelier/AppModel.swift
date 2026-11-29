@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CoreImage
 import ImageIO
+import os
 import PhotoCore
 import UniformTypeIdentifiers
 
@@ -71,6 +72,9 @@ struct PortraitFaceStatus: Equatable {
 
 final class AppModel: ObservableObject {
     static let shared = AppModel()
+    /// Enabled only by `ATELIER_PROFILE=1`; see `ProcessingProfiler`.
+    private static let previewProfilerLog = Logger(subsystem: "com.photoatelier.app",
+                                                   category: "preview-timeline")
     @Published var inputRoot: URL?
     @Published var outputRoot: URL?
     @Published var photos: [PhotoItem] = []
@@ -920,7 +924,9 @@ final class AppModel: ObservableObject {
         previewBusy = true
         let item = DispatchWorkItem { [weak self] in
             guard let self = self, !token.isCancelled else { return }
+            let timeline = ProcessingProfiler.optional()
             do {
+                timeline?.begin("preview.decode")
                 let version = try photo.url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
                 let cacheParts: [String] = [photo.url.path, String(settings.lensCorrection),
                                             settings.lensProfileID ?? "auto", String(settings.lensCropFactor),
@@ -946,6 +952,7 @@ final class AppModel: ObservableObject {
                     loaded = LoadedPhoto(image: CIImage(cgImage: baked), properties: decoded.properties, report: decoded.report)
                     self.cachedPreviewKey = cacheKey; self.cachedPreview = loaded
                 }
+                timeline?.end("preview.decode")
                 try token.check()
                 let small = loaded.image
                 var referenceSettings = settings
@@ -962,6 +969,7 @@ final class AppModel: ObservableObject {
                 referenceSettings.protectNeutrals = defaults.protectNeutrals
                 referenceSettings.gamutCompression = defaults.gamutCompression
                 referenceSettings.colorHarmony = nil
+                timeline?.begin("preview.reference")
                 let reference: CIImage
                 if self.cachedMaskReferenceSource == cacheKey,
                    self.cachedMaskReferenceSettings == referenceSettings,
@@ -978,11 +986,13 @@ final class AppModel: ObservableObject {
                     self.cachedRegionalSuggestions = nil
                     self.cachedLUTContext = nil
                 }
+                timeline?.end("preview.reference")
                 try token.check()
                 var contentTargets = Set(settings.masks.filter { $0.enabled && $0.opacity > 0 }
                     .compactMap(\.contentSelection))
                 let adaptive = settings.adaptiveLUT?.enabled == true && cube != nil && settings.lutIntensity > 0
                 if adaptive { contentTargets.insert(.faceSkin) }
+                timeline?.begin("preview.contentSelection")
                 let contentSelections: ContentSelectionResult?
                 if contentTargets.isEmpty {
                     contentSelections = nil
@@ -996,6 +1006,8 @@ final class AppModel: ObservableObject {
                     self.cachedContentTargets = contentTargets
                     self.cachedContentSelections = contentSelections
                 }
+                timeline?.end("preview.contentSelection")
+                timeline?.begin("preview.lutContext")
                 let lutContext: LUTSemanticContext?
                 if adaptive {
                     if let cached = self.cachedLUTContext { lutContext = cached }
@@ -1004,10 +1016,14 @@ final class AppModel: ObservableObject {
                         self.cachedLUTContext = measured; lutContext = measured
                     }
                 } else { lutContext = nil }
+                timeline?.end("preview.lutContext")
+                timeline?.begin("preview.process")
                 let output = try self.engine.process(small, settings: settings, lut: cube, initialReport: loaded.report,
                                                      outputColorSpace: outputSpace, cancellation: token,
                                                      preparedContentSelections: contentSelections, preparedLUTContext: lutContext)
+                timeline?.end("preview.process")
                 let space = outputSpace.cgColorSpace
+                timeline?.begin("preview.beforeRender")
                 let before: CGImage
                 if self.comparisonMode == .master, photo.activeCopyID != nil {
                     let masterSettings = photo.adjustments ?? self.recipe.adjustments
@@ -1024,17 +1040,25 @@ final class AppModel: ObservableObject {
                 } else {
                     before = try PreviewRaster.make(small, context: self.engine.context, colorSpace: space)
                 }
+                timeline?.end("preview.beforeRender")
+                timeline?.begin("preview.afterRender")
                 let after = try PreviewRaster.make(output.image, context: self.engine.context, colorSpace: space)
+                timeline?.end("preview.afterRender")
+                timeline?.begin("preview.histogram")
                 let histogram = self.makeHistogram(output.image)
+                timeline?.end("preview.histogram")
                 var maskOverlay: CGImage?
                 var inspection: MaskInspection?
                 let regionalSuggestions: [RegionalAdjustmentSuggestion]
+                timeline?.begin("preview.regionalSuggestions")
                 if let cached = self.cachedRegionalSuggestions { regionalSuggestions = cached }
                 else {
                     regionalSuggestions = try RegionalAdjustmentAnalyzer.suggestions(reference: reference,
                                                                                       context: self.engine.context)
                     self.cachedRegionalSuggestions = regionalSuggestions
                 }
+                timeline?.end("preview.regionalSuggestions")
+                timeline?.begin("preview.maskInspection")
                 if let mask = selectedMask {
                     try token.check()
                     inspection = try self.engine.inspectLocalMask(mask, reference: reference,
@@ -1053,6 +1077,13 @@ final class AppModel: ObservableObject {
                         }
                         maskOverlay = rendered
                     }
+                }
+                timeline?.end("preview.maskInspection")
+                if let timeline {
+                    let previewSummary = timeline.snapshot().summary
+                    let engineSummary = output.profile?.summary ?? "engine-profile-off"
+                    Self.previewProfilerLog.info(
+                        "preview \(previewSummary, privacy: .public) | engine \(engineSummary, privacy: .public)")
                 }
                 try token.check()
                 DispatchQueue.main.async {

@@ -422,10 +422,16 @@ public final class PhotoEngine {
                         /// Optional pre-detected animal targets for the pet enhancement stage.
                         preparedPetTargets: [PetTarget]? = nil,
                         /// Optional pre-computed sky mask for the sky enhancement stage.
-                        preparedSkyMask: CIImage? = nil) throws -> ProcessedPhoto {
+                        preparedSkyMask: CIImage? = nil,
+                        /// Optional opt-in stage timer. `nil` falls back to
+                        /// `ATELIER_PROFILE=1`; a disabled profiler is a no-op.
+                        /// Times are CPU intervals: lazy Core Image stages can be
+                        /// near zero until the caller renders the final image.
+                        profiler: ProcessingProfiler? = nil) throws -> ProcessedPhoto {
         try Self.validate(settings)
         try cancellation?.check()
 
+        let stageProfiler = profiler ?? ProcessingProfiler.optional()
         let originalExtent = try validExtent(of: image)
         var report = initialReport
         var working = image
@@ -434,12 +440,14 @@ public final class PhotoEngine {
             report.warnings.append("本图未应用镜头配置校正（详见输入报告）。")
         }
 
+        stageProfiler?.begin("analyze")
         let stats: ImageStatistics?
         if settings.autoExposure || settings.autoWhiteBalance {
             stats = try analyze(working, extent: originalExtent)
         } else {
             stats = nil
         }
+        stageProfiler?.end("analyze")
         try cancellation?.check()
 
         // Implemented order (accepted deviation from docs/p1 plan §4): the P0
@@ -450,17 +458,24 @@ public final class PhotoEngine {
         // effects → portrait → reference color → local masks → LUT.
         // The plan's ideal `geometry → liquify → basic tone` is NOT implemented to
         // preserve the recipe pixel-compatibility contract.
+        stageProfiler?.begin("basicTone")
         working = try applyBasicTone(working, settings: settings, stats: stats,
                                      report: &report, cancellation: cancellation)
+        stageProfiler?.end("basicTone")
+        stageProfiler?.begin("geometry")
         working = try applyGeometry(working, settings: settings, report: &report,
                                     cancellation: cancellation)
+        stageProfiler?.end("geometry")
+        stageProfiler?.begin("liquify")
         working = try applyLiquify(working, settings: settings, report: &report,
                                    cancellation: cancellation)
+        stageProfiler?.end("liquify")
         try cancellation?.check()
 
         // v11 color tools: basic tone → curves → HSL → grading → lens effects.
         // Both stages are pure filters on the working image; a neutral or absent
         // setting is skipped entirely so the pre-v11 pixel path stays exact.
+        stageProfiler?.begin("colorTools")
         if let colorTools = settings.colorTools, !colorTools.isNeutral {
             working = try ColorToolsEngine.apply(colorTools, to: working,
                                                  cancellation: cancellation)
@@ -470,6 +485,8 @@ public final class PhotoEngine {
             if let grading = colorTools.grading, !grading.isNeutral { stages.append("grading") }
             report.colorTools = ColorToolsReport(stages: stages)
         }
+        stageProfiler?.end("colorTools")
+        stageProfiler?.begin("lensEffects")
         if let lensEffects = settings.lensEffects, !lensEffects.isNeutral {
             working = try LensEffectsEngine.apply(lensEffects, to: working,
                                                   cancellation: cancellation)
@@ -481,6 +498,7 @@ public final class PhotoEngine {
                                                  vignetteAmount: lensEffects.vignetteAmount,
                                                  chromaticAberration: chromatic)
         }
+        stageProfiler?.end("lensEffects")
         try cancellation?.check()
 
         // P1-B v12 manual repair/clone brush: after lens effects and before the
@@ -489,6 +507,7 @@ public final class PhotoEngine {
         // entirely and keeps the pre-v12 pixel path exact. Strength/feather
         // blending happens in this engine's working space (extended linear sRGB),
         // so partial-strength values differ from sRGB-only unit tests.
+        stageProfiler?.begin("repairBrush")
         if let repair = settings.repairBrush, !repair.isNeutral {
             working = try RepairBrushEngine.apply(to: working, strokes: repair.strokes)
             let healCount = repair.strokes.filter { $0.mode == .heal }.count
@@ -497,6 +516,7 @@ public final class PhotoEngine {
                                                    healStrokeCount: healCount,
                                                    cloneStrokeCount: repair.strokes.count - healCount)
         }
+        stageProfiler?.end("repairBrush")
         try cancellation?.check()
 
         // Pipeline order: global tone/geometry → basic tone → color tools →
@@ -535,6 +555,7 @@ public final class PhotoEngine {
         // second detector in the make-up branch). Portrait/refcolor keep their
         // historical first-4-face window; make-up may use up to its own limit when
         // it is the only reason for detecting.
+        stageProfiler?.begin("faceDetection")
         let detectedFaces: [FaceLandmarkSet]
         if let preparedMakeupFaces {
             detectedFaces = preparedMakeupFaces
@@ -544,8 +565,10 @@ public final class PhotoEngine {
         } else {
             detectedFaces = []
         }
+        stageProfiler?.end("faceDetection")
         // Only portrait/refcolor consume masks: a make-up-only photo detects faces
         // for the make-up stage but must not pay for four unused semantic mats.
+        stageProfiler?.begin("faceMasks")
         let preparedFaceMasks: [FaceSemanticMaskSet]
         if multiPersonActive {
             preparedFaceMasks = FaceSemanticAnalyzer.perFaceMasks(in: working, landmarks: detectedFaces)
@@ -558,8 +581,10 @@ public final class PhotoEngine {
         } else {
             preparedFaceMasks = []
         }
+        stageProfiler?.end("faceMasks")
         let preparedLandmarks = detectedFaces
 
+        stageProfiler?.begin("portraitStages")
         if multiPersonActive, let multiPerson = settings.multiPerson {
             if detectedFaces.isEmpty {
                 let note = "未检测到可用人脸或本机 Vision 不可用，多人独立精修已跳过（原图保持不变）。"
@@ -1096,16 +1121,20 @@ public final class PhotoEngine {
                 }
             }
         }
+        stageProfiler?.end("portraitStages")
         try cancellation?.check()
 
+        stageProfiler?.begin("referenceColor")
         if let reference = referenceColor, referenceColorActive {
             working = try applyReferenceColor(reference, to: working,
                                               faceMasks: preparedFaceMasks,
                                               report: &report, cancellation: cancellation)
         }
+        stageProfiler?.end("referenceColor")
         try cancellation?.check()
 
         // P2-O: Smart body reshaping & skeletal posture refinement.
+        stageProfiler?.begin("bodyReshape")
         let hasActiveBodyReshape = (settings.bodyReshape != nil && !settings.bodyReshape!.isNeutral)
             || (settings.multiPerson?.enabled == true && (settings.multiPerson?.individualProfiles.contains { $0.bodyReshapeOverride != nil && !$0.bodyReshapeOverride!.isNeutral } ?? false))
         if hasActiveBodyReshape {
@@ -1123,9 +1152,11 @@ public final class PhotoEngine {
                 report.warnings.append(note)
             }
         }
+        stageProfiler?.end("bodyReshape")
         try cancellation?.check()
 
         // P2-G: Smart body and hand skin refinement (neck smoothing, vein reduction, body tone harmonization).
+        stageProfiler?.begin("bodySkin")
         if let bodySkin = settings.bodySkin, !bodySkin.isNeutral {
             let bodySkinResult = try BodySkinRefinementEngine.apply(
                 working, settings: bodySkin, personMatte: preparedPersonMatte,
@@ -1135,9 +1166,11 @@ public final class PhotoEngine {
             working = bodySkinResult.image
             report.bodySkin = bodySkinResult.report
         }
+        stageProfiler?.end("bodySkin")
         try cancellation?.check()
 
         // P2-F: Smart clothing wrinkle smoothing & crease removal.
+        stageProfiler?.begin("clothing")
         if let clothing = settings.clothing, !clothing.isNeutral {
             let clothingResult = try ClothingRefinementEngine.apply(
                 working, settings: clothing, personMatte: preparedPersonMatte,
@@ -1147,9 +1180,11 @@ public final class PhotoEngine {
             working = clothingResult.image
             report.clothing = clothingResult.report
         }
+        stageProfiler?.end("clothing")
         try cancellation?.check()
 
         // P2-D: Studio backdrop smoothing, wrinkle elimination & defect cleanup.
+        stageProfiler?.begin("backdrop")
         if let backdrop = settings.backdrop, !backdrop.isNeutral {
             let backdropResult = try BackdropRefinementEngine.apply(
                 working, settings: backdrop, personMatte: preparedPersonMatte,
@@ -1158,6 +1193,7 @@ public final class PhotoEngine {
             working = backdropResult.image
             report.backdrop = backdropResult.report
         }
+        stageProfiler?.end("backdrop")
         try cancellation?.check()
 
         // P1-B: background replacement / certificate photo runs after reference
@@ -1165,15 +1201,18 @@ public final class PhotoEngine {
         // the local-mask reference below therefore uses the cropped image and mask
         // coordinates are normalized against the new extent (documented in
         // CertificatePhotoSettings; the report carries a review note).
+        stageProfiler?.begin("certificate")
         if let certificate = settings.certificatePhoto, !certificate.isNeutral {
             working = try applyCertificatePhoto(working, settings: certificate,
                                                 preparedMatte: preparedPersonMatte,
                                                 preparedFaceBox: preparedCertificateFaceBox,
                                                 report: &report, cancellation: cancellation)
         }
+        stageProfiler?.end("certificate")
         try cancellation?.check()
 
         // P2-I: Smart pet enhancement (fur fluffiness, eye brightening, muzzle moisture, coat dehaze, coat whiten).
+        stageProfiler?.begin("pet")
         if let pet = settings.petEnhancement, !pet.isNeutral {
             let petResult = try PetEnhancementEngine.apply(
                 working, settings: pet,
@@ -1186,9 +1225,11 @@ public final class PhotoEngine {
                 report.warnings.append(note)
             }
         }
+        stageProfiler?.end("pet")
         try cancellation?.check()
 
         // P2-J: Smart sky detection, atmospheric relighting & replacement.
+        stageProfiler?.begin("sky")
         if let sky = settings.sky, !sky.isNeutral {
             let skyResult = try SkyEnhancementEngine.apply(
                 working, settings: sky,
@@ -1202,9 +1243,11 @@ public final class PhotoEngine {
                 report.warnings.append(note)
             }
         }
+        stageProfiler?.end("sky")
         try cancellation?.check()
 
         // P2-Q: Smart bokeh and optical depth-of-field synthesis
+        stageProfiler?.begin("bokeh")
         if let bokeh = settings.bokehBlur, !bokeh.isNeutral {
             let bokehResult = BokehDepthEngine.apply(
                 to: working,
@@ -1217,6 +1260,7 @@ public final class PhotoEngine {
                 report.warnings.append(note)
             }
         }
+        stageProfiler?.end("bokeh")
         try cancellation?.check()
         // both mask stages, avoiding feedback from preceding local adjustments.
         let localMaskReference = working
@@ -1228,6 +1272,7 @@ public final class PhotoEngine {
         // A preview caller may reuse one result only while its source, global
         // reference and requested targets are unchanged. Batch callers leave
         // this nil so each still image receives fresh Vision requests.
+        stageProfiler?.begin("contentSelection")
         let contentSelections: ContentSelectionResult?
         if contentTargets.isEmpty {
             contentSelections = nil
@@ -1239,6 +1284,8 @@ public final class PhotoEngine {
         }
         report.contentSelection = contentSelections?.report
         if let contentSelections { report.warnings.append(contentsOf: contentSelections.report.warnings) }
+        stageProfiler?.end("contentSelection")
+        stageProfiler?.begin("localDetails")
         var detailPlans: [UUID: LocalDetailPlan] = [:]
         report.localDetails = nil
         for mask in settings.masks where mask.enabled && mask.opacity > 0 {
@@ -1260,6 +1307,8 @@ public final class PhotoEngine {
             working = try AdaptiveDetailRenderer.apply(reference: localMaskReference, masks: settings.masks,
                 plans: detailPlans, context: context, contentSelections: contentSelections, cancellation: cancellation)
         }
+        stageProfiler?.end("localDetails")
+        stageProfiler?.begin("localMasksBeforeLook")
         for mask in settings.masks where mask.enabled && mask.stage == .beforeLook {
             try cancellation?.check()
             if mask.kind == .brush, mask.points.isEmpty, mask.components.isEmpty {
@@ -1269,7 +1318,9 @@ public final class PhotoEngine {
             working = try applyLocalMask(mask, to: working, reference: localMaskReference,
                                          contentSelections: contentSelections)
         }
+        stageProfiler?.end("localMasksBeforeLook")
 
+        stageProfiler?.begin("lut")
         if let lut, settings.lutIntensity > 0 {
             try validate(lut)
             report.lutCompatibility = LUTCompatibilityInspector.inspect(lut, colorSpace: settings.lutColorSpace)
@@ -1309,8 +1360,10 @@ public final class PhotoEngine {
                                          settings.protectSkin, settings.protectNeutrals)
             }
         }
+        stageProfiler?.end("lut")
         try cancellation?.check()
 
+        stageProfiler?.begin("localMasksAfterLook")
         for mask in settings.masks where mask.enabled && mask.stage == .afterLook {
             try cancellation?.check()
             guard mask.kind != .brush || !mask.points.isEmpty || !mask.components.isEmpty else {
@@ -1324,15 +1377,19 @@ public final class PhotoEngine {
                                              contentSelections: contentSelections)
             }
         }
+        stageProfiler?.end("localMasksAfterLook")
 
         try cancellation?.check()
+        stageProfiler?.begin("creativeEffects")
         if let effects = settings.creativeEffects, !effects.isNeutral {
             working = try CreativeEffectsEngine.apply(effects, to: working, context: context,
                                                        cancellation: cancellation)
         }
+        stageProfiler?.end("creativeEffects")
         let hasCreativeEffects = !(settings.creativeEffects?.isNeutral ?? true)
         let hasColorTreatment = (lut != nil && settings.lutIntensity > 0)
             || settings.masks.contains { $0.enabled } || hasCreativeEffects
+        stageProfiler?.begin("colorTreatment")
         if hasColorTreatment || (outputColorSpace != nil && settings.colorHarmony != nil) {
             let candidate = working
             let scene = try ColorSceneAnalyzer.analyze(image: localMaskReference, context: context)
@@ -1348,8 +1405,10 @@ public final class PhotoEngine {
                 candidate: candidate, final: working, scene: scene, settings: settings.colorHarmony,
                 outputColorSpace: outputColorSpace, context: context)
         }
+        stageProfiler?.end("colorTreatment")
         try cancellation?.check()
-        return ProcessedPhoto(image: working, report: report, contentSelections: contentSelections)
+        return ProcessedPhoto(image: working, report: report, contentSelections: contentSelections,
+                              profile: stageProfiler?.snapshot())
     }
 
     /// Returns the mask's effective coverage as a linear, single-channel CIImage.
