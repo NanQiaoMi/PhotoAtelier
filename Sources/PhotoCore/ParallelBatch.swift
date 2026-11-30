@@ -83,6 +83,59 @@ public enum ParallelBatch {
         min(allowedConcurrency.upperBound, max(allowedConcurrency.lowerBound, requested))
     }
 
+    // MARK: - Adaptive (pixel-budget) concurrency — P4-4
+
+    /// Default decoded-pixel budget for one batch window.
+    ///
+    /// 96 MP is deliberately the same working set the previous fixed
+    /// concurrency of 4 already produced for 24 MP stills, so the default batch
+    /// behaviour is unchanged; the budget only starts to bite for 45 MP / 120 MP
+    /// inputs, which is where the old fixed 4 blew up peak RSS.
+    public static let defaultPixelBudget = 96_000_000
+    /// Floor used when a caller passes a nonsense budget.
+    public static let minimumWorkerPixels = 8_000_000
+
+    /// Chooses a concurrency whose concurrently decoded pixels stay inside
+    /// `pixelBudget`.
+    ///
+    /// The rule is intentionally conservative and explainable: the window is
+    /// sized by the **largest** known item, so any single moment in the batch
+    /// holds at most `pixelBudget` decoded pixels. Unknown sizes (`0`) are
+    /// ignored, and a batch made only of unknown sizes keeps the requested
+    /// concurrency instead of guessing.
+    ///
+    /// - Parameters:
+    ///   - pixelCounts: Per-item pixel counts; `0` (or negative) means unknown.
+    ///   - requested: The user/UI concurrency request, clamped to 1...8.
+    ///   - pixelBudget: Total decoded pixels allowed in one window.
+    /// - Returns: Concurrency in 1...8 (never above `requested`).
+    public static func adaptiveConcurrency(pixelCounts: [Int], requested: Int,
+                                           pixelBudget: Int = defaultPixelBudget) -> Int {
+        let clamped = effectiveConcurrency(requested)
+        let known = pixelCounts.filter { $0 > 0 }
+        guard let largest = known.max() else { return clamped }
+        let budget = max(minimumWorkerPixels, pixelBudget)
+        // Integer division is the usable number of workers for this size class;
+        // an oversized single image still gets exactly one worker.
+        let byBudget = max(1, budget / largest)
+        return max(allowedConcurrency.lowerBound, min(clamped, byBudget))
+    }
+
+    /// Human-readable explanation for batch manifests. Records the numbers the
+    /// decision was made from so a report never claims an unverified policy.
+    public static func concurrencySummary(requested: Int, effective: Int,
+                                          pixelCounts: [Int],
+                                          pixelBudget: Int = defaultPixelBudget) -> String {
+        let clamped = effectiveConcurrency(requested)
+        let known = pixelCounts.filter { $0 > 0 }
+        let largest = known.max() ?? 0
+        let largestText = largest > 0
+            ? String(format: "%.1fMP", Double(largest) / 1_000_000)
+            : "unknown"
+        let budgetText = String(format: "%.0fMP", Double(max(minimumWorkerPixels, pixelBudget)) / 1_000_000)
+        return "concurrency=requested \(clamped) → effective \(effective) (pixel budget \(budgetText), largest item \(largestText), known sizes \(known.count)/\(pixelCounts.count))"
+    }
+
     /// Runs `operation` for every item with bounded concurrency.
     ///
     /// - Parameters:

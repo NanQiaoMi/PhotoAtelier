@@ -61,6 +61,13 @@ public final class BatchProcessor {
         }
         var effectiveExportSettings = recipe.export
         effectiveExportSettings.deliveryPage = effectiveDeliverySettings
+        // P4-4: size the worker window from the actual pixel sizes instead of a
+        // fixed 4. The probe reads container metadata only (no decode), so it is
+        // cheap even for a full delivery, and it is capped so a pathological
+        // folder cannot turn batch start into a file-system crawl.
+        let pixelCounts = items.prefix(200).map { PhotoLoader.probePixelCount(url: $0.url) ?? 0 }
+        let adaptiveConcurrency = ParallelBatch.adaptiveConcurrency(pixelCounts: pixelCounts,
+                                                                   requested: maxConcurrency)
         var manifest = BatchManifest(
             version: 4,
             runID: runID,
@@ -76,6 +83,10 @@ public final class BatchProcessor {
         if !selection.isNeutral {
             manifest.exportSummary.append("exportSelection=\(selection.summary)")
         }
+        manifest.exportSummary.append(
+            ParallelBatch.concurrencySummary(requested: maxConcurrency,
+                                             effective: adaptiveConcurrency,
+                                             pixelCounts: pixelCounts))
 
         do {
             try createManifest(manifest, at: manifestURL)
@@ -101,7 +112,7 @@ public final class BatchProcessor {
         // from its export queue, and the bridge below only waits on that worker.
         let box = AsyncResultBox<BatchSummary>()
         let semaphore = DispatchSemaphore(value: 0)
-        let parallelLimit = ParallelBatch.effectiveConcurrency(maxConcurrency)
+        let parallelLimit = adaptiveConcurrency
         Task.detached(priority: .userInitiated) {
             let result: Result<BatchSummary, Error>
             do {
@@ -128,7 +139,10 @@ public final class BatchProcessor {
             semaphore.signal()
         }
         semaphore.wait()
-        return try box.take()
+        var summary = try box.take()
+        // Report the window that actually ran, not merely what the UI asked for.
+        summary.effectiveConcurrency = parallelLimit
+        return summary
     }
 
     // MARK: - Bounded-concurrency batch body
