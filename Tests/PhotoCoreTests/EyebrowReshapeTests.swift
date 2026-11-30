@@ -386,4 +386,192 @@ final class EyebrowReshapeTests: XCTestCase {
         XCTAssertTrue(resFallback.report.applied)
         XCTAssertEqual(resFallback.report.faceCount, 1)
     }
+
+    // MARK: - R9 Light-Response: 14. Guide highlight & shadow follow the photo's light
+
+    func testGuideHighlightAndShadowFollowPhotoLightDirection() {
+        let (_, face) = makeTestFaceImage()
+        let extent = CGRect(x: 0, y: 0, width: 400, height: 400)
+        let leftHalf = CGRect(x: 0, y: 0, width: 200, height: 400)
+        let rightHalf = CGRect(x: 200, y: 0, width: 200, height: 400)
+
+        let litFromLeft = EyebrowReshapeEngine.makeEyebrowGuideMask(
+            faces: [face], extent: extent, lightX: -1)
+        let litFromRight = EyebrowReshapeEngine.makeEyebrowGuideMask(
+            faces: [face], extent: extent, lightX: 1)
+
+        // The brow-ridge highlight belongs on the lit brow.
+        XCTAssertGreaterThan(channelSum(litFromLeft, in: leftHalf, channel: 0),
+                             channelSum(litFromLeft, in: rightHalf, channel: 0),
+                             "左光时左眉骨高光应更强")
+        XCTAssertGreaterThan(channelSum(litFromRight, in: rightHalf, channel: 0),
+                             channelSum(litFromRight, in: leftHalf, channel: 0),
+                             "右光时右眉骨高光应更强")
+
+        // The sub-brow socket shadow belongs on the side away from the light.
+        XCTAssertGreaterThan(channelSum(litFromLeft, in: rightHalf, channel: 1),
+                             channelSum(litFromRight, in: rightHalf, channel: 1),
+                             "左光时右眉下阴影应更深")
+        XCTAssertGreaterThan(channelSum(litFromRight, in: leftHalf, channel: 1),
+                             channelSum(litFromLeft, in: leftHalf, channel: 1),
+                             "右光时左眉下阴影应更深")
+    }
+
+    // MARK: - 15. Guided HDR highlight keeps its headroom
+
+    func testBrowHighlightDoesNotClipGuidedHDR() {
+        let (_, face) = makeTestFaceImage()
+        let hdrImage = makeHDRImage(value: 1.45)
+        let settings = EyebrowReshapeSettings(enabled: true, brow3DContour: 0.80)
+        let result = EyebrowReshapeEngine.apply(to: hdrImage, faces: [face], settings: settings)
+        XCTAssertTrue(result.report.applied)
+
+        // Left brow ridge highlight sits at (0.256, 0.743) in a 400x400 image.
+        let point = CGPoint(x: 102, y: 297)
+        let before = renderHDRPixel(hdrImage, at: point)
+        let inside = renderHDRPixel(result.image, at: point)
+        XCTAssertEqual(before.r, 1.45, accuracy: 1e-4, "HDR 夹具应保留 > 1.0 的值")
+        XCTAssertGreaterThan(inside.r, before.r, "引导区内的眉骨高光应生效")
+        XCTAssertGreaterThan(inside.r, 1.40, "引导区内的 HDR 高光不应被压回 1.0")
+        XCTAssertLessThan(inside.r, 1.60, "欠曝的高光余量下提升幅度应克制")
+
+        let outside = renderHDRPixel(result.image, at: CGPoint(x: 12, y: 12))
+        XCTAssertEqual(outside.r, 1.45, accuracy: 1e-4, "引导区外必须逐位不变")
+    }
+
+    // MARK: - 16. Zero contour weight leaves pixels unchanged
+
+    func testZeroContourLeavesImageUnchanged() {
+        let (image, face) = makeTestFaceImage()
+        let settings = EyebrowReshapeSettings(enabled: true, brow3DContour: 0)
+        XCTAssertTrue(settings.isNeutral)
+
+        let result = EyebrowReshapeEngine.apply(to: image, faces: [face], settings: settings)
+        XCTAssertFalse(result.report.applied)
+        XCTAssertEqual(renderedBytes(result.image), renderedBytes(image))
+    }
+
+    // MARK: - 17. Underexposed faces still get a natural response
+
+    func testUnderexposedFaceStillGetsNaturalBrowResponse() {
+        let (litImage, face) = makeLitFaceImage()
+        let under = dimmed(litImage, by: 0.25)
+        let lightSample = FacialLightResponse.sample(for: face, in: under)
+        XCTAssertLessThan(lightSample.lightX, -0.3, "欠曝照片仍应判出左侧来光")
+
+        let settings = EyebrowReshapeSettings(enabled: true, brow3DContour: 0.80)
+        let result = EyebrowReshapeEngine.apply(to: under, faces: [face], settings: settings)
+        XCTAssertTrue(result.report.applied)
+
+        let ridgeBefore = renderPixel(under, at: CGPoint(x: 102, y: 297))
+        let ridgeAfter = renderPixel(result.image, at: CGPoint(x: 102, y: 297))
+        XCTAssertGreaterThan(ridgeAfter.r, ridgeBefore.r, "欠曝下受光侧眉骨高光仍应生效")
+
+        // Right sub-brow socket at the stroke's midpoint (0.71, 0.708).
+        let socketBefore = renderPixel(under, at: CGPoint(x: 284, y: 283))
+        let socketAfter = renderPixel(result.image, at: CGPoint(x: 284, y: 283))
+        XCTAssertLessThan(socketAfter.r, socketBefore.r, "欠曝下背光侧眉下阴影仍应加深")
+    }
+
+    // MARK: - 18. Report honesty when eyebrow landmarks are missing
+
+    func testMissingEyebrowGeometryReportsHonestly() {
+        let image = CIImage(color: CIColor(red: 0.85, green: 0.72, blue: 0.62))
+            .cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400))
+        // No contour and no eye landmarks: no usable geometry at all.
+        let unusableFace = FaceLandmarkSet(
+            boundingBox: CGRect(x: 0.20, y: 0.20, width: 0.60, height: 0.60),
+            confidence: 0.90
+        )
+        let settings = EyebrowReshapeSettings(enabled: true, brow3DContour: 0.80)
+
+        let result = EyebrowReshapeEngine.apply(to: image, faces: [unusableFace], settings: settings)
+        XCTAssertFalse(result.report.applied)
+        XCTAssertEqual(result.report.faceCount, 0)
+        XCTAssertNotNil(result.report.note)
+
+        let perPerson = EyebrowReshapeEngine.applyPerPerson(
+            to: image, face: unusableFace, faceIndex: 0, settings: settings)
+        XCTAssertFalse(perPerson.report.applied)
+        XCTAssertNotNil(perPerson.report.note)
+    }
+
+    // MARK: - R9 Helpers
+
+    private static let sharedContext = CIContext(options: [.workingColorSpace: NSNull()])
+    private static let extendedLinearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+
+    private func makeLitFaceImage() -> (image: CIImage, face: FaceLandmarkSet) {
+        let (_, face) = makeTestFaceImage()
+        let size = CGSize(width: 400, height: 400)
+        let left = CIImage(color: CIColor(red: 0.85, green: 0.72, blue: 0.62))
+            .cropped(to: CGRect(x: 0, y: 0, width: 200, height: 400))
+        let right = CIImage(color: CIColor(red: 0.34, green: 0.28, blue: 0.24))
+            .cropped(to: CGRect(x: 200, y: 0, width: 200, height: 400))
+        return (right.composited(over: left).cropped(to: CGRect(origin: .zero, size: size)), face)
+    }
+
+    private func dimmed(_ image: CIImage, by scale: CGFloat) -> CIImage {
+        image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: scale, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: scale, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: scale, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)
+        ])
+    }
+
+    private func makeHDRImage(value: Float) -> CIImage {
+        let width = 400, height = 400
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[index] = value
+            pixels[index + 1] = value
+            pixels[index + 2] = value
+            pixels[index + 3] = 1
+        }
+        let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CIImage(bitmapData: data,
+                       bytesPerRow: width * 4 * MemoryLayout<Float>.size,
+                       size: CGSize(width: width, height: height),
+                       format: .RGBAf,
+                       colorSpace: Self.extendedLinearSpace)
+    }
+
+    private func renderPixel(_ image: CIImage, at point: CGPoint) -> (r: Double, g: Double, b: Double) {
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        Self.sharedContext.render(image, toBitmap: &pixel, rowBytes: 4,
+                                  bounds: CGRect(x: point.x, y: point.y, width: 1, height: 1),
+                                  format: .RGBA8, colorSpace: nil)
+        return (Double(pixel[0]) / 255.0, Double(pixel[1]) / 255.0, Double(pixel[2]) / 255.0)
+    }
+
+    private func renderHDRPixel(_ image: CIImage, at point: CGPoint) -> (r: Float, g: Float, b: Float) {
+        var pixel = [Float](repeating: 0, count: 4)
+        Self.sharedContext.render(image, toBitmap: &pixel,
+                                  rowBytes: 4 * MemoryLayout<Float>.size,
+                                  bounds: CGRect(x: point.x, y: point.y, width: 1, height: 1),
+                                  format: .RGBAf, colorSpace: Self.extendedLinearSpace)
+        return (pixel[0], pixel[1], pixel[2])
+    }
+
+    private func channelSum(_ image: CIImage, in rect: CGRect, channel: Int) -> Int {
+        let width = Int(rect.width), height = Int(rect.height)
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        Self.sharedContext.render(image, toBitmap: &buffer, rowBytes: width * 4,
+                                  bounds: rect, format: .RGBA8, colorSpace: nil)
+        var sum = 0
+        for index in stride(from: 0, to: buffer.count, by: 4) {
+            sum += Int(buffer[index + channel])
+        }
+        return sum
+    }
+
+    private func renderedBytes(_ image: CIImage) -> [UInt8] {
+        let width = Int(image.extent.width), height = Int(image.extent.height)
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        Self.sharedContext.render(image, toBitmap: &buffer, rowBytes: width * 4,
+                                  bounds: image.extent, format: .RGBA8, colorSpace: nil)
+        return buffer
+    }
 }
