@@ -29,30 +29,43 @@ public enum JawChinReshapeEngine {
     kernel vec4 chin3DContourKernel(
         sampler src,
         sampler guide,
-        vec4 params // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 params,        // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 highlightTone, // rgb: the photo's own lit-skin colour
+        vec4 shadowTone     // rgb: the photo's shadow/lit per-channel ratio
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 g = sample(guide, samplerCoord(guide));
         vec3 col = c.rgb;
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
         float hl = g.r * params.x;
         float sh = g.g * params.y;
 
-        // Specular highlight: subtle natural pearlescent chin button glow
+        // R9 (2026-11-30): the chin button lifts toward the photo's own lit
+        // skin, limited by pixel headroom, instead of adding white paint.
         if (hl > 0.001) {
-            col += vec3(hl * 0.15);
+            float hlLum = max(0.05, dot(highlightTone.rgb, LUMA));
+            vec3 hlHue = highlightTone.rgb / hlLum;
+            float lum = dot(col, LUMA);
+            float headroom = clamp(1.0 - lum, 0.0, 1.0);
+            col += hlHue * (hl * 0.15) * (0.35 + 0.65 * headroom);
         }
-        // Micro-shadow: subtle deepening of submental crease and mandibular inferior border
+        // The submental shadow burns through the photo's own shadow-skin
+        // ratio instead of a fixed neutral multiplier.
         if (sh > 0.001) {
-            col *= (1.0 - sh * 0.12);
+            vec3 shHue = mix(vec3(1.0), shadowTone.rgb, 0.85);
+            col *= (1.0 - sh * 0.12) * shHue;
         }
 
         // R3 (2026-11-14): pixels outside this module's guides pass through
         // unchanged. The engine works in extended-linear-sRGB, where highlights
         // above 1.0 are legitimate; the unconditional clamp used to clip every
         // highlight in the photograph whenever the slider was non-zero.
+        //
+        // R9 (2026-11-30): the guided path only guards the lower bound now, so
+        // a legal HDR highlight under the guide keeps its headroom.
         if (hl <= 0.001 && sh <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -96,7 +109,9 @@ public enum JawChinReshapeEngine {
 
         // 2. 3D Specular Highlight & Submental Micro-Shading
         if settings.chinContour > 0.001, let kernel = chin3DContourKernel {
-            let guide = makeChin3DGuideMask(faces: usableFaces, extent: working.extent)
+            let lighting = FacialLightResponse.primarySample(for: usableFaces, in: working)
+            let guide = makeChin3DGuideMask(faces: usableFaces, extent: working.extent,
+                                           lightX: lighting.lightX)
             let params = CIVector(
                 x: CGFloat(settings.chinContour),
                 y: CGFloat(settings.chinContour * 0.85),
@@ -106,7 +121,8 @@ public enum JawChinReshapeEngine {
             if let shaded = kernel.apply(
                 extent: working.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: working.extent)
             }
@@ -156,7 +172,9 @@ public enum JawChinReshapeEngine {
         }
 
         if settings.chinContour > 0.001, let kernel = chin3DContourKernel {
-            let guide = makeChin3DGuideMask(faces: [face], extent: image.extent)
+            let lighting = FacialLightResponse.sample(for: face, in: working)
+            let guide = makeChin3DGuideMask(faces: [face], extent: image.extent,
+                                           lightX: lighting.lightX)
             let params = CIVector(
                 x: CGFloat(settings.chinContour),
                 y: CGFloat(settings.chinContour * 0.85),
@@ -166,7 +184,8 @@ public enum JawChinReshapeEngine {
             if let shaded = kernel.apply(
                 extent: image.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: image.extent)
             }
@@ -341,9 +360,13 @@ public enum JawChinReshapeEngine {
     // MARK: - 3D Contour Guide Mask
 
     /// Renders specular chin highlight (Red channel) and submental micro-shading (Green channel).
+    ///
+    /// `lightX` (-1 left .. +1 right) attenuates the jaw shadow on the lit
+    /// side, keeping the stronger shadow on the side the light does not reach.
     public static func makeChin3DGuideMask(
         faces: [FaceLandmarkSet],
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double = 0
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -360,7 +383,7 @@ public enum JawChinReshapeEngine {
 
         for face in faces {
             guard let geometry = JawChinGeometry(face: face, imageSize: extent.size) else { continue }
-            renderSingleFaceChin3DGuide(geometry: geometry, in: ctx, extent: extent)
+            renderSingleFaceChin3DGuide(geometry: geometry, in: ctx, extent: extent, lightX: lightX)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -372,7 +395,8 @@ public enum JawChinReshapeEngine {
     private static func renderSingleFaceChin3DGuide(
         geometry: JawChinGeometry,
         in ctx: CGContext,
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double
     ) {
         let fw = geometry.faceWidth * extent.width
         let fh = geometry.faceHeight * extent.height
@@ -398,7 +422,6 @@ public enum JawChinReshapeEngine {
 
         // 2. 颏下缘与双侧下颌微阴影 (Green channel)
         ctx.saveGState()
-        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85)
         ctx.setLineWidth(max(2.0, fw * 0.04))
         ctx.setLineCap(.round)
 
@@ -409,14 +432,52 @@ public enum JawChinReshapeEngine {
         let submental = CGPoint(x: geometry.submental.x * extent.width,
                                 y: geometry.submental.y * extent.height)
 
+        let start = CGPoint(x: leftJaw.x + (submental.x - leftJaw.x) * 0.25,
+                            y: leftJaw.y - fh * 0.02)
+        let end = CGPoint(x: rightJaw.x - (rightJaw.x - submental.x) * 0.25,
+                          y: rightJaw.y - fh * 0.02)
+        // Split the quad at t = 0.5 so each side of the jaw can take its own
+        // light response instead of one uniform shadow across the whole chin.
+        let mid = CGPoint(x: (start.x + 2 * submental.x + end.x) * 0.25,
+                          y: (start.y + 2 * submental.y + end.y) * 0.25)
+        let leftControl = CGPoint(x: (start.x + submental.x) * 0.5,
+                                  y: (start.y + submental.y) * 0.5)
+        let rightControl = CGPoint(x: (end.x + submental.x) * 0.5,
+                                   y: (end.y + submental.y) * 0.5)
+
+        let halfJawWidth = max(1, jw * 0.5)
+        let leftShadowAlpha = 0.85 * shadowSideWeight(
+            x: leftJaw.x, centerX: submental.x, halfWidth: halfJawWidth, lightX: lightX)
+        let rightShadowAlpha = 0.85 * shadowSideWeight(
+            x: rightJaw.x, centerX: submental.x, halfWidth: halfJawWidth, lightX: lightX)
+
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: leftShadowAlpha)
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: leftJaw.x + (submental.x - leftJaw.x) * 0.25,
-                             y: leftJaw.y - fh * 0.02))
-        ctx.addQuadCurve(to: CGPoint(x: rightJaw.x - (rightJaw.x - submental.x) * 0.25,
-                                    y: rightJaw.y - fh * 0.02),
-                         control: submental)
+        ctx.move(to: start)
+        ctx.addQuadCurve(to: mid, control: leftControl)
+        ctx.strokePath()
+
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: rightShadowAlpha)
+        ctx.beginPath()
+        ctx.move(to: mid)
+        ctx.addQuadCurve(to: end, control: rightControl)
         ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    /// Remaining shadow strength at `x` (1 = full shadow, 0.45 on the lit side).
+    private static func shadowSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = min(1.0, abs(lightX) / 0.6)
+        return 1.0 - 0.55 * litPosition * CGFloat(strength)
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {
