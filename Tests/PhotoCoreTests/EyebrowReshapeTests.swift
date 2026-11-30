@@ -682,9 +682,14 @@ final class EyebrowReshapeTests: XCTestCase {
                 boundingBox: CGRect(x: offsetX, y: offsetY, width: width, height: width * 0.9),
                 leftEye: [CGPoint(x: offsetX + width * 0.35, y: offsetY + width * 0.55)],
                 rightEye: [CGPoint(x: offsetX + width * 0.65, y: offsetY + width * 0.55)],
+                // Three points per brow: FaceLandmarkSet.hasUsableGeometry needs a
+                // polygon with at least three finite points before EyebrowGeometry
+                // will build, so a bare head/tail pair yields no geometry at all.
                 leftEyebrow: [CGPoint(x: offsetX + width * 0.20, y: offsetY + width * 0.72),
+                              CGPoint(x: offsetX + width * 0.31, y: offsetY + width * 0.75),
                               CGPoint(x: offsetX + width * 0.42, y: offsetY + width * 0.74)],
                 rightEyebrow: [CGPoint(x: offsetX + width * 0.58, y: offsetY + width * 0.74),
+                               CGPoint(x: offsetX + width * 0.69, y: offsetY + width * 0.75),
                                CGPoint(x: offsetX + width * 0.80, y: offsetY + width * 0.72)]
             )
         }
