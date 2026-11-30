@@ -473,7 +473,8 @@ public final class PhotoEngine {
         stageProfiler?.end("geometry")
         stageProfiler?.begin("liquify")
         working = try applyLiquify(working, settings: settings, analysisCache: analysisCache,
-                                   report: &report, cancellation: cancellation)
+                                   report: &report, profiler: stageProfiler,
+                                   cancellation: cancellation)
         stageProfiler?.end("liquify")
         try cancellation?.check()
 
@@ -568,8 +569,11 @@ public final class PhotoEngine {
             let maxFaces = (makeupActive || multiPersonActive) ? MakeupEngine.maximumFaces : 4
             let key = PreviewAnalysisCache.primaryKey(settings)
             if let cached = analysisCache?.faces(for: .primary, key: key) {
+                stageProfiler?.count("cache.primary.hit")
                 detectedFaces = cached
             } else {
+                stageProfiler?.count("cache.primary.miss")
+                stageProfiler?.count("visionDetections")
                 detectedFaces = FaceSemanticAnalyzer.detect(in: working, maxFaces: maxFaces)
                 analysisCache?.store(detectedFaces, for: .primary, key: key)
             }
@@ -583,12 +587,14 @@ public final class PhotoEngine {
         let preparedFaceMasks: [FaceSemanticMaskSet]
         if multiPersonActive {
             preparedFaceMasks = FaceSemanticAnalyzer.perFaceMasks(in: working, landmarks: detectedFaces)
+            stageProfiler?.count("semanticMaskGenerations", by: detectedFaces.count)
         } else if needsPortraitMasks {
             preparedFaceMasks = detectedFaces.prefix(4).map { landmarks in
                 FaceSemanticAnalyzer.masks(image: working,
                                            faceBounds: landmarks.boundingBox,
                                            landmarks: landmarks)
             }.filter { !$0.isEmpty }
+            stageProfiler?.count("semanticMaskGenerations", by: min(4, detectedFaces.count))
         } else {
             preparedFaceMasks = []
         }
@@ -1217,7 +1223,8 @@ public final class PhotoEngine {
             working = try applyCertificatePhoto(working, settings: certificate,
                                                 preparedMatte: preparedPersonMatte,
                                                 preparedFaceBox: preparedCertificateFaceBox,
-                                                report: &report, cancellation: cancellation)
+                                                report: &report, profiler: stageProfiler,
+                                                cancellation: cancellation)
         }
         stageProfiler?.end("certificate")
         try cancellation?.check()
@@ -2261,6 +2268,7 @@ public final class PhotoEngine {
                               settings: AdjustmentSettings,
                               analysisCache: PreviewAnalysisCache?,
                               report: inout ProcessingReport,
+                              profiler: ProcessingProfiler?,
                               cancellation: CancellationToken?) throws -> CIImage {
         guard let liquify = settings.liquify, !liquify.isNeutral else { return image }
         var working = image
@@ -2269,8 +2277,11 @@ public final class PhotoEngine {
         if wantsFaceShape {
             let key = PreviewAnalysisCache.liquifyKey(settings)
             if let cached = analysisCache?.faces(for: .liquify, key: key) {
+                profiler?.count("cache.liquify.hit")
                 landmarks = cached.first
             } else {
+                profiler?.count("cache.liquify.miss")
+                profiler?.count("visionDetections")
                 let faces = FaceSemanticAnalyzer.detect(in: working, maxFaces: 1)
                 analysisCache?.store(faces, for: .liquify, key: key)
                 landmarks = faces.first
@@ -2318,6 +2329,7 @@ public final class PhotoEngine {
                                        preparedMatte: PersonMatte?,
                                        preparedFaceBox: CGRect?,
                                        report: inout ProcessingReport,
+                                       profiler: ProcessingProfiler?,
                                        cancellation: CancellationToken?) throws -> CIImage {
         try cancellation?.check()
         let extent = try validExtent(of: image)
@@ -2336,6 +2348,7 @@ public final class PhotoEngine {
             matte = preparedMatte
         } else {
             do {
+                profiler?.count("personMatteDetections")
                 matte = try PersonMatting.detect(in: image)
             } catch {
                 return skip("未检测到可用人物（\(error.localizedDescription)）；证件照/换背景已跳过，原图保持不变。")

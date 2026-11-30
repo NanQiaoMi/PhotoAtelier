@@ -27,11 +27,19 @@ public struct ProcessingProfile: Equatable, Sendable {
     public let stages: [Stage]
     /// Wall time from profiler creation to `snapshot()`.
     public let totalMilliseconds: Double
+    /// Opt-in event counts (Vision passes, mask generations, cache hits/misses,
+    /// context creations, …). Empty when profiling is off, so they never reach a
+    /// recipe or manifest and add no allocation to the normal path.
+    public let counters: [String: Int]
 
-    public init(stages: [Stage], totalMilliseconds: Double) {
+    public init(stages: [Stage], totalMilliseconds: Double, counters: [String: Int] = [:]) {
         self.stages = stages
         self.totalMilliseconds = totalMilliseconds
+        self.counters = counters
     }
+
+    /// Count for `name`, or zero when the event never happened.
+    public func counter(_ name: String) -> Int { counters[name] ?? 0 }
 
     /// Sum of repeated stage names, suitable for JSON/report output.
     public var stageMilliseconds: [String: Double] {
@@ -46,7 +54,13 @@ public struct ProcessingProfile: Equatable, Sendable {
             .map { String(format: "%@=%.1fms", $0.name, $0.milliseconds) }
             .joined(separator: " ")
         let total = String(format: "total=%.1fms", totalMilliseconds)
-        return stageText.isEmpty ? total : "\(total) \(stageText)"
+        let stageSummary = stageText.isEmpty ? total : "\(total) \(stageText)"
+        guard !counters.isEmpty else { return stageSummary }
+        let counterText = counters
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: " ")
+        return "\(stageSummary) counters[\(counterText)]"
     }
 }
 
@@ -84,6 +98,7 @@ public final class ProcessingProfiler {
     private var starts: [String: UInt64] = [:]
     private var intervals: [String: OSSignpostID] = [:]
     private var stages: [ProcessingProfile.Stage] = []
+    private var counters: [String: Int] = [:]
     private let signpostLog = OSLog(subsystem: "com.photoatelier.core", category: "pipeline")
 
     public init(enabled: Bool = ProcessingProfiler.isEnvironmentEnabled) {
@@ -117,9 +132,18 @@ public final class ProcessingProfiler {
         }
     }
 
-    /// Captures the recorded stages. `totalMilliseconds` starts at profiler creation.
+    /// Records one opt-in event (Vision pass, mask generation, cache hit, …).
+    /// No-op when profiling is off, so callers can stay branch-free in hot paths.
+    public func count(_ name: String, by amount: Int = 1) {
+        guard isEnabled, amount != 0 else { return }
+        counters[name, default: 0] += amount
+    }
+
+    /// Captures the recorded stages and counters. `totalMilliseconds` starts at
+    /// profiler creation.
     public func snapshot() -> ProcessingProfile {
         ProcessingProfile(stages: stages,
-                          totalMilliseconds: isEnabled ? Measure.elapsed(since: startedAt) : 0)
+                          totalMilliseconds: isEnabled ? Measure.elapsed(since: startedAt) : 0,
+                          counters: counters)
     }
 }
