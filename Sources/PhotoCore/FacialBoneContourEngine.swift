@@ -109,8 +109,13 @@ public enum FacialBoneContourEngine {
         // The unconditional clamp used to clip every value above 1.0 in the
         // extended-linear working space - i.e. every highlight in the photo,
         // wherever it was - whenever a bone-contour slider was non-zero.
+        //
+        // R9 (2026-11-30): the guided path used to clamp as well, so a legal
+        // HDR highlight (> 1.0) under the guide was pressed back to 1.0. The
+        // highlight lift is already headroom-limited above; only guard the
+        // lower bound here and let the photo keep the HDR range it had.
         if (totalHL <= 0.0005 && totalShadow <= 0.0005 && centerBoost <= 0.0005) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -141,7 +146,7 @@ public enum FacialBoneContourEngine {
         }
 
         var working = image
-        let lighting = lightResponse(for: working, faces: usableFaces)
+        let lighting = FacialLightResponse.primarySample(for: usableFaces, in: working)
         let (hlGuide, shGuide) = makeBoneContourGuideMasks(
             faces: usableFaces, extent: working.extent, lightX: Double(lighting.lightInfo.x))
 
@@ -167,7 +172,7 @@ public enum FacialBoneContourEngine {
             extent: working.extent,
             roiCallback: { _, rect in rect },
             arguments: [working, hlGuide, shGuide, hlParams, shParams, foldBoost,
-                        lighting.lightInfo, lighting.highlightTone, lighting.shadowTone]
+                        lighting.lightInfo, lighting.highlightToneVector, lighting.shadowToneVector]
         ) {
             working = shaded.cropped(to: working.extent)
         }
@@ -205,7 +210,7 @@ public enum FacialBoneContourEngine {
         }
 
         let startTime = Date().timeIntervalSinceReferenceDate
-        let lighting = lightResponse(for: image, faces: [face])
+        let lighting = FacialLightResponse.sample(for: face, in: image)
         let (hlGuide, shGuide) = makeBoneContourGuideMasks(
             faces: [face], extent: image.extent, lightX: Double(lighting.lightInfo.x))
         let hlParams = CIVector(
@@ -230,7 +235,7 @@ public enum FacialBoneContourEngine {
             extent: image.extent,
             roiCallback: { _, rect in rect },
             arguments: [image, hlGuide, shGuide, hlParams, shParams, foldBoost,
-                        lighting.lightInfo, lighting.highlightTone, lighting.shadowTone]
+                        lighting.lightInfo, lighting.highlightToneVector, lighting.shadowToneVector]
         )?.cropped(to: image.extent) else {
             return (image, FacialBoneContourReport(applied: false, faceCount: 0, note: "着色器计算失败。"))
         }
@@ -260,117 +265,6 @@ public enum FacialBoneContourEngine {
             note: nil
         )
         return (finalImage, report)
-    }
-
-    // MARK: - Photo light response
-
-    /// What the photograph itself says about its own light: the direction it
-    /// comes from, and the colour of the lit and shadowed skin. The bone
-    /// contour pass must be *derived* from these, otherwise its highlights are
-    /// white paint and its shadows neutral grey, regardless of the photo.
-    struct LightResponse {
-        /// x: light direction (-1 left .. 1 right), y: vertical direction,
-        /// z: face midline in pixels, w: face width in pixels.
-        var lightInfo: CIVector
-        /// The photo's own lit-skin colour (rgb), already normalised.
-        var highlightTone: CIVector
-        /// The photo's shadowed-skin colour as a per-channel ratio to its lit
-        /// skin colour (rgb), `1` where they are identical.
-        var shadowTone: CIVector
-    }
-
-    static func lightResponse(for image: CIImage, faces: [FaceLandmarkSet]) -> LightResponse {
-        let extent = image.extent
-        let face = faces.max(by: {
-            $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
-        })
-        let neutralTone = CIVector(x: 1, y: 1, z: 1, w: 1)
-        guard let face, face.hasUsableGeometry, extent.width > 4, extent.height > 4 else {
-            return LightResponse(lightInfo: CIVector(x: 0, y: 0, z: extent.midX, w: 0),
-                                 highlightTone: neutralTone, shadowTone: neutralTone)
-        }
-        let box = face.boundingBox
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
-
-        /// Mean colour of a small patch, ignoring near-black pixels (eyes,
-        /// brows, nostrils) that would otherwise dominate a shadow sample.
-        func patch(_ normalized: CGPoint, radiusFraction: CGFloat) -> (r: Double, g: Double, b: Double)? {
-            let radius = max(1.0, box.width * extent.width * radiusFraction)
-            let center = CGPoint(x: normalized.x * extent.width, y: normalized.y * extent.height)
-            var rect = CGRect(x: center.x - radius, y: center.y - radius,
-                              width: radius * 2, height: radius * 2)
-            rect = rect.intersection(extent)
-            let width = Int(rect.width.rounded()), height = Int(rect.height.rounded())
-            guard width >= 1, height >= 1, width * height <= 1_000_000 else { return nil }
-            var buffer = [UInt8](repeating: 0, count: width * height * 4)
-            context.render(image, toBitmap: &buffer, rowBytes: width * 4, bounds: rect,
-                           format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
-            var sum = (r: 0.0, g: 0.0, b: 0.0)
-            var count = 0.0
-            for index in 0..<(width * height) {
-                let r = Double(buffer[index * 4]) / 255.0
-                let g = Double(buffer[index * 4 + 1]) / 255.0
-                let b = Double(buffer[index * 4 + 2]) / 255.0
-                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                guard lum > 0.06 else { continue }
-                sum.r += r; sum.g += g; sum.b += b; count += 1
-            }
-            guard count > 0 else { return nil }
-            return (sum.r / count, sum.g / count, sum.b / count)
-        }
-
-        func luminance(_ tone: (r: Double, g: Double, b: Double)) -> Double {
-            0.2126 * tone.r + 0.7152 * tone.g + 0.0722 * tone.b
-        }
-
-        // Sample five face landmarks that exist on every usable face.
-        let samples: [(name: String, point: CGPoint, radius: CGFloat)] = [
-            ("leftCheek", CGPoint(x: box.minX + box.width * 0.24, y: box.minY + box.height * 0.40), 0.05),
-            ("rightCheek", CGPoint(x: box.minX + box.width * 0.76, y: box.minY + box.height * 0.40), 0.05),
-            ("forehead", CGPoint(x: box.midX, y: box.minY + box.height * 0.92), 0.06),
-            ("chin", CGPoint(x: box.midX, y: box.minY + box.height * 0.12), 0.04),
-            ("noseBridge", CGPoint(x: box.midX, y: box.minY + box.height * 0.62), 0.03)
-        ]
-        var tones: [String: (r: Double, g: Double, b: Double)] = [:]
-        for sample in samples {
-            tones[sample.name] = patch(sample.point, radiusFraction: sample.radius)
-        }
-        let all = tones.values.sorted { luminance($0) < luminance($1) }
-        let highlight = all.last ?? (r: 1, g: 1, b: 1)
-        let shadow = all.first ?? highlight
-        // The shadow tone is handed to the kernel as a per-channel RATIO to the
-        // lit tone, so a face with no colour cast produces an exactly neutral
-        // burn, and a cool-shadow portrait keeps its cool shadow.
-        let shadowRatio = (
-            r: min(1.10, max(0.55, shadow.r / max(0.05, highlight.r))),
-            g: min(1.10, max(0.55, shadow.g / max(0.05, highlight.g))),
-            b: min(1.10, max(0.55, shadow.b / max(0.05, highlight.b)))
-        )
-
-        let leftLum = tones["leftCheek"].map(luminance)
-        let rightLum = tones["rightCheek"].map(luminance)
-        let topLum = tones["forehead"].map(luminance)
-        let bottomLum = tones["chin"].map(luminance)
-
-        var lightX = 0.0
-        var lightY = 0.0
-        if let leftLum, let rightLum, abs(rightLum - leftLum) > 0.015 {
-            lightX = max(-1, min(1, (rightLum - leftLum) / 0.06))
-        }
-        if let topLum, let bottomLum, abs(topLum - bottomLum) > 0.015 {
-            lightY = max(-1, min(1, (topLum - bottomLum) / 0.08))
-        }
-        let midX = box.midX * extent.width
-        let faceWidth = box.width * extent.width
-
-        return LightResponse(
-            lightInfo: CIVector(x: CGFloat(lightX), y: CGFloat(lightY),
-                                z: midX, w: faceWidth),
-            highlightTone: CIVector(x: CGFloat(highlight.r), y: CGFloat(highlight.g),
-                                    z: CGFloat(highlight.b), w: 1),
-            shadowTone: CIVector(x: CGFloat(shadowRatio.r), y: CGFloat(shadowRatio.g),
-                                 z: CGFloat(shadowRatio.b), w: 1)
-        )
     }
 
     // MARK: - Guide Mask Generation

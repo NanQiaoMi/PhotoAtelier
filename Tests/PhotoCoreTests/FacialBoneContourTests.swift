@@ -49,6 +49,39 @@ final class FacialBoneContourTests: XCTestCase {
         return (Double(pixel[0]) / 255.0, Double(pixel[1]) / 255.0, Double(pixel[2]) / 255.0)
     }
 
+    // MARK: - HDR Helpers
+
+    private static let hdrContext = CIContext(options: [.workingColorSpace: NSNull()])
+    private static let extendedLinearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+
+    /// Builds a floating-point image in extended-linear sRGB, so values above
+    /// 1.0 survive as legal HDR highlights.
+    private func makeHDRImage(value: Float, size: CGSize) -> CIImage {
+        let width = Int(size.width), height = Int(size.height)
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[index] = value
+            pixels[index + 1] = value
+            pixels[index + 2] = value
+            pixels[index + 3] = 1
+        }
+        let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CIImage(bitmapData: data,
+                       bytesPerRow: width * 4 * MemoryLayout<Float>.size,
+                       size: size,
+                       format: .RGBAf,
+                       colorSpace: Self.extendedLinearSpace)
+    }
+
+    private func renderHDRPixel(_ image: CIImage, at point: CGPoint) -> (r: Float, g: Float, b: Float) {
+        var pixel = [Float](repeating: 0, count: 4)
+        Self.hdrContext.render(image, toBitmap: &pixel,
+                               rowBytes: 4 * MemoryLayout<Float>.size,
+                               bounds: CGRect(x: point.x, y: point.y, width: 1, height: 1),
+                               format: .RGBAf, colorSpace: Self.extendedLinearSpace)
+        return (pixel[0], pixel[1], pixel[2])
+    }
+
     // MARK: - 1. Neutral Settings & Defaults
 
     func testNeutralSettingsSkipShading() {
@@ -379,5 +412,28 @@ final class FacialBoneContourTests: XCTestCase {
             targetLUT: &targetLUT2
         )
         XCTAssertNil(merged2.facialBoneContour)
+    }
+
+    // MARK: - 15. Guided HDR Highlights Keep Their Headroom
+
+    func testGuidedHDRHighlightIsNotClipped() {
+        let (_, face) = makeTestFaceImage()
+        let size = CGSize(width: 400, height: 400)
+        let hdrImage = makeHDRImage(value: 1.45, size: size)
+        let settings = FacialBoneContourSettings(enabled: true, tZoneHighlight: 0.80)
+
+        let result = FacialBoneContourEngine.apply(to: hdrImage, faces: [face], settings: settings)
+        XCTAssertTrue(result.report.applied)
+
+        let before = renderHDRPixel(hdrImage, at: CGPoint(x: 200, y: 200))
+        let inside = renderHDRPixel(result.image, at: CGPoint(x: 200, y: 200))
+        XCTAssertEqual(before.r, 1.45, accuracy: 1e-4, "合成的 HDR 夹具应保留 > 1.0 的值")
+        XCTAssertGreaterThan(inside.r, before.r, "引导区内的 T 区提亮应生效")
+        XCTAssertGreaterThan(inside.r, 1.40, "引导区内的 HDR 高光不应被压回 1.0")
+
+        let outside = renderHDRPixel(result.image, at: CGPoint(x: 12, y: 12))
+        XCTAssertEqual(outside.r, 1.45, accuracy: 1e-4, "引导区外必须逐位不变")
+        XCTAssertEqual(outside.g, 1.45, accuracy: 1e-4)
+        XCTAssertEqual(outside.b, 1.45, accuracy: 1e-4)
     }
 }
