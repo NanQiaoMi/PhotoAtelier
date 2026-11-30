@@ -59,3 +59,15 @@
   3. 缓存生命周期由 AppModel 按照片持有，`cacheKey`（路径 + 镜头设置 + 修改时间 + 文件大小）变化时清空；导出与批量不传缓存，始终重新检测。
   4. 风格架使用独立 utility 串行队列；预览结束后 0.6s 空闲才请求缩图，且只有风格架展开或风格库打开时才请求。新请求保留旧缩图直到替换图到达；`baseToken` 只在参考图像素变化时推进。
 - **影响**：拖动人像/妆容/表情等检测之后的滑杆时，重复帧只复用首次检测；只有影调、几何、液化、调色工具、镜头效果或修复画笔等检测输入变化时才重新检测。风格缩图不再抢占预览队列，也不再在拖动过程中反复取消/重排。参考图、缓存与 LUT 语义上下文均为 ephemeral，不进入配方/清单 JSON；导出像素路径不变。
+
+---
+
+## ADR-007：预览代理解码与全分辨率路径分离
+
+- **背景**：P4-2 要降低 24/45MP 与 RAW 的预览首帧成本，但导出、原尺寸检查、批量、参考色测量和人像检测都依赖全分辨率像素或元数据；直接把代理图塞进这些路径会改变导出像素或测量结论。
+- **决策**（P4-2，`perf/p4-2-preview-decode`）：
+  1. 新增 `PhotoLoader.loadPreview(url:maxDimension:lensCorrection:...)`，仅 `AppModel.requestPreview` 调用；`load` 保持全分辨率语义，导出、`NativeInspectionController`、`BatchProcessor`、参考色与人像检测继续使用 `load`。
+  2. 非 RAW 源大于预览尺寸时使用 ImageIO `CGImageSourceCreateThumbnailAtIndex`（`FromImageAlways` + `WithTransform` + `MaxPixelSize`）；失败回退到 `load` + 缩放。RAW 使用 `CIRAWFilter.scaleFactor = min(1, maxDimension / nativeLongestEdge)`，不启用 draft 模式。
+  3. 镜头校正在代理图上执行；预览 `properties` 保留源文件的全尺寸方向/像素尺寸，仅把方向归一到 1，避免分析/元数据把 1500px 代理误报为原图尺寸。
+  4. 预览缓存 key 增加 `maxDimension`；代理图不进入配方、清单或导出。
+- **影响**：45MP 首帧在本机合成语料上约快 57–59%；24MP 由于 `CIImage(contentsOf:)` 已做缩放感知解码而基本持平（-3% 到 -10% 噪声区间），需真实样片/Apple Silicon 复测。导出像素、原尺寸检查与批处理不变。

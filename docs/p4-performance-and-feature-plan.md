@@ -1,8 +1,8 @@
 # P4 性能优化与 R9 人像自然度补全计划
 
 **日期**：2026-11-29
-**状态**：P4-0、P4-1 代码已实现（P4-1 单遍参考图/风格架解耦/检测缓存），本机类型检查与像素等价 harness 已跑通；待完整 Xcode 环境跑全量测试与真实人像性能验收；其余阶段仍为方案
-**基线**：`origin/main` `b0b03a6` + R8（PR #9，CI 实测 **820/820** 测试全绿，待合并）
+**状态**：P4-0、P4-1、P4-2 代码已实现（P4-1 单遍参考图/风格架解耦/检测缓存；P4-2 预览低分辨率解码），本机类型检查与 harness 已跑通；P4-1 已随 PR #13 合并，待完整 Xcode 环境跑全量测试与真实样片/RAW 性能验收；其余阶段仍为方案
+**基线**：`origin/main` `29d577c`（含 P4-0/P4-1，PR #13）+ P4-2 `462568c`（PR #14）；R8（PR #9，CI 实测 **820/820** 测试全绿，待合并）
 **关联文档**：[AGENTS.md](../AGENTS.md)、[DECISIONS.md](DECISIONS.md)、[P2 人像自然度差距分析](p2-face-naturalness-gap-analysis.md)、[开发交接](development-handover.md)
 
 ---
@@ -229,6 +229,28 @@ artifacts/p4-0-verify/benchmark/benchmark artifacts/p4-0-verify/benchmark/benchm
 - 某些 HEIC/多图格式的缩略图策略不同 → 回退路径必须覆盖。
 - RAW `scaleFactor` 与去马赛克/降噪在不同 macOS 版本可能有差异 → 只影响预览，导出保持全量；在 DECISIONS 里记录预览质量边界。
 
+**实现记录（2026-11-30，分支 `perf/p4-2-preview-decode`，叠在 P4-1 上）**：
+
+| 文件 | 改动 |
+|---|---|
+| `Sources/PhotoCore/PhotoIO.swift` | 新增 `loadPreview(url:maxDimension:lensCorrection:...)`：非 RAW 源大于预览尺寸时走 ImageIO `CGImageSourceCreateThumbnailAtIndex`（`FromImageAlways` + `WithTransform` + `MaxPixelSize`），失败回退 `load` + 缩放；RAW 走 `CIRAWFilter.scaleFactor = min(1, maxDimension / nativeLongestEdge)`，仍保留完整解码色彩设置；镜头校正在代理图上执行；`properties` 保留全尺寸方向/像素尺寸并把方向归一到 1；RAW analysis 增加 `previewScaleFactor` / `previewMaxDimension` |
+| `Sources/PhotoAtelier/AppModel.swift` | 新增 `previewMaxDimension = 1500`；预览解码改调 `loadPreview`；预览缓存 key 增加 `maxDimension`；profile 日志标注 `proxy 1500px` |
+| `Tests/PhotoCoreTests/PreviewDecodeTests.swift`（新增） | 长边上限与方向/全尺寸元数据、单页与格式拒绝、小图保持精确像素、`load` 全分辨率路径不受影响、镜头警告保留、代理图与旧路径缩放的画质均值差 |
+
+**本机验证（CommandLineTools，无完整 Xcode）**：
+- `swiftc -typecheck`：PhotoCore、PhotoAtelier app、benchmark、`PreviewDecodeTests`（XCTest stub）均 `exit 0`。
+- 独立 harness（`-O`，Intel i7-8750H，合成 24MP/45MP JPEG，3 次中位数）：
+  - 24MP：旧路径约 137–152ms，新路径约 141–167ms，约 **-3% ~ -10%**（在噪声范围内，**未达到 ≥50% 目标**）。
+  - 45MP：旧路径约 620–633ms，新路径约 258–275ms，约 **+57% ~ +59%**（达到 ≥40% 目标）。
+  - 画质：1200×800 JPEG → 600px，8-bit sRGB 平均通道差 **1.235/255**，最大 8，p95 像素差 3；8×6 + orientation 6 + max 4 → 3×4，元数据 6×8、orientation 1；多页 TIFF 与 `.txt` 均被拒绝。
+- **未执行**：`swift test`（CommandLineTools 无 XCTest）、真实 13 张样片的 CIEDE2000、RAW 画质对比、Apple Silicon CI 计时。
+
+**与方案的偏差（如实记录）**：
+- 尝试过 `CGImageSourceCreateImageAtIndex` + `kCGImageSourceSubsampleFactor`（2/4/8）：单独解码更快，但包进 `CIImage` + 栅格化后在本机 24MP 端到端反而更慢，已回退到 thumbnail 路径。
+- **24MP 未达到「首帧下降 ≥50%」**：本机旧路径的 `CIImage(contentsOf:)` 已按最终渲染尺寸做缩放感知解码，并非全量解码；P4-2 的收益集中在 45MP/RAW。是否调整 24MP 验收阈值，需要真实样片与 Apple Silicon 数据后拍板。
+- 小图（源长边 ≤ maxDimension）直接走 `load`，不经过缩略图，避免无意义的有损重采样。
+- P4-2 分支叠在 P4-1 分支上（PR #13 未合并），预览路径有代码依赖；正式 PR 待 #13 合并后再定目标分支。
+
 ---
 
 ### P4-3 共享分析上下文与 GPU→CPU 同步治理（profile 驱动）
@@ -448,6 +470,8 @@ artifacts/p4-0-verify/benchmark/benchmark artifacts/p4-0-verify/benchmark/benchm
 | W5 | `perf/p4-5-benchmark-gate` | release benchmark + CI 记录 | 否 |
 
 > 实现记录：P4-1a/1b/1c 三块已在 `perf/p4-1-preview-pipeline` 合并落地（单遍参考图 + 风格架解耦 + 检测缓存），便于一次做像素/缓存/队列验证；后续如需缩小评审面，可按文件边界拆成三个 PR。
+>
+> P4-2 已在 `perf/p4-2-preview-decode` 实现并创建 PR #14；PR #13 合并后，PR #14 的 base 改为 `main`。
 >
 > 每个 PR 仍按项目纪律：定向测试 → 全量 `make check` → 包校验（如涉及打包）→ 更新 release notes。
 

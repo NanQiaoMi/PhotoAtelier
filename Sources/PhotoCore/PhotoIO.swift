@@ -103,18 +103,251 @@ public enum PhotoLoader {
         return LoadedPhoto(image: image, properties: properties, report: report)
     }
 
-    private static func decodeRAW(url: URL, properties: [String: Any]) throws
-        -> (image: CIImage, sourceColorSpace: String, analysis: [String: Any], properties: [String: Any]) {
+    /// Loads a preview proxy bounded by `maxDimension` on its longest side.
+    ///
+    /// Raster files go through ImageIO's thumbnail decoder, so a 24/45 MP JPEG
+    /// is never fully decoded just to fill a 1500 px preview. RAW files keep
+    /// CIRAWFilter's colour pipeline but scale the demosaic output with
+    /// `scaleFactor`. Export, native inspection, batch and reference-colour
+    /// paths still call `load`; they never receive preview pixels.
+    public static func loadPreview(url: URL, maxDimension: Int,
+                                   lensCorrection: Bool, lensProfileID: String? = nil,
+                                   lensCropFactor: Double = 0,
+                                   lensFocalLength: Double = 0) throws -> LoadedPhoto {
+        guard (1...8_192).contains(maxDimension) else {
+            throw AtelierError.invalidConfiguration("预览尺寸必须在 1 到 8192 像素之间")
+        }
+        guard url.isFileURL else { throw AtelierError.imageRead("只支持本地照片文件") }
+        let sourceURL = url.standardizedFileURL
+        let isRAW = isRawCandidate(sourceURL)
+        guard isRAW || rasterExtensions.contains(sourceURL.pathExtension.lowercased()) else {
+            throw AtelierError.imageRead("不支持的照片格式：\(sourceURL.pathExtension)")
+        }
+        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else {
+            if isRAW { throw rawReadError(sourceURL.lastPathComponent) }
+            throw AtelierError.imageRead("ImageIO 无法打开 \(sourceURL.lastPathComponent)")
+        }
+        let sourceProperties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]) ?? [:]
+
+        if isRAW {
+            let decoded = try decodeRAW(url: sourceURL, properties: sourceProperties,
+                                        previewMaxDimension: maxDimension)
+            return try finishPreviewDecode(image: decoded.image,
+                                           properties: decoded.properties,
+                                           rawAnalysis: decoded.analysis,
+                                           fullSize: decoded.fullSize,
+                                           sourceSpace: decoded.sourceColorSpace,
+                                           inputWasRAW: true,
+                                           lensCorrection: lensCorrection,
+                                           lensProfileID: lensProfileID,
+                                           lensCropFactor: lensCropFactor,
+                                           lensFocalLength: lensFocalLength,
+                                           filename: sourceURL.lastPathComponent)
+        }
+
+        try validateSourceDimensions(sourceProperties, filename: sourceURL.lastPathComponent)
+        let frameCount = CGImageSourceGetCount(source)
+        guard frameCount > 0 else {
+            throw AtelierError.imageRead("ImageIO 无法解析此文件（格式可能不受本机支持或文件已损坏）：\(sourceURL.lastPathComponent)")
+        }
+        guard frameCount == 1 else {
+            throw AtelierError.imageRead("只处理单页静态照片，请先将多页 TIFF / 动画 PNG / HEIC 序列拆分为单张照片")
+        }
+
+        let sourceLongest = max(
+            (sourceProperties[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue ?? 0,
+            (sourceProperties[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue ?? 0)
+        if sourceLongest > 0, sourceLongest <= Double(maxDimension) {
+            // A source that already fits needs no proxy; the full decoder is
+            // both exact and cheap at this size.
+            return try load(url: sourceURL, lensCorrection: lensCorrection,
+                            lensProfileID: lensProfileID,
+                            lensCropFactor: lensCropFactor,
+                            lensFocalLength: lensFocalLength)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            // Some third-party encoders expose no thumbnail path; keep the
+            // preview correct by falling back to the full decoder once.
+            return try loadPreviewFallback(url: sourceURL, maxDimension: maxDimension,
+                                           lensCorrection: lensCorrection,
+                                           lensProfileID: lensProfileID,
+                                           lensCropFactor: lensCropFactor,
+                                           lensFocalLength: lensFocalLength)
+        }
+
+        // Some PNG sources come back from ImageIO as premultiplied alpha-first
+        // (ARGB) thumbnails. Core Image reads those bytes as RGBA, so every
+        // channel landed one byte off. Normalize the byte order first.
+        let rgbaThumbnail = rgbaOrderedThumbnail(thumbnail)
+        var image = CIImage(cgImage: rgbaThumbnail)
+        let longest = max(image.extent.width, image.extent.height)
+        if longest.isFinite, longest > CGFloat(maxDimension) {
+            let scale = CGFloat(maxDimension) / longest
+            image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let sourceSpace = thumbnail.colorSpace?.name as String? ?? "系统默认"
+        return try finishPreviewDecode(image: image,
+                                       properties: sourceProperties,
+                                       rawAnalysis: nil,
+                                       fullSize: orientedSourceSize(sourceProperties),
+                                       sourceSpace: sourceSpace,
+                                       inputWasRAW: false,
+                                       lensCorrection: lensCorrection,
+                                       lensProfileID: lensProfileID,
+                                       lensCropFactor: lensCropFactor,
+                                       lensFocalLength: lensFocalLength,
+                                       filename: sourceURL.lastPathComponent)
+    }
+
+    /// Returns `thumbnail` unchanged unless its alpha is stored first. Core
+    /// Image misreads premultiplied alpha-first bytes as RGBA, so those are
+    /// redrawn at the same size into premultiplied RGBA. The copy is exact: no
+    /// resampling, same color space.
+    private static func rgbaOrderedThumbnail(_ thumbnail: CGImage) -> CGImage {
+        guard thumbnail.alphaInfo == .premultipliedFirst || thumbnail.alphaInfo == .first else {
+            return thumbnail
+        }
+        let space = thumbnail.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)
+        guard let space, space.model == .rgb,
+              let context = CGContext(data: nil, width: thumbnail.width, height: thumbnail.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return thumbnail
+        }
+        context.interpolationQuality = .none
+        context.draw(thumbnail, in: CGRect(x: 0, y: 0, width: thumbnail.width, height: thumbnail.height))
+        return context.makeImage() ?? thumbnail
+    }
+
+    /// Shared tail for both preview decode paths: apply lens correction on the
+    /// proxy, normalize orientation metadata, and keep full-size dimensions in
+    /// `properties` so analysis and reports never describe the proxy as the photo.
+    private static func finishPreviewDecode(image: CIImage,
+                                            properties: [String: Any],
+                                            rawAnalysis: [String: Any]?,
+                                            fullSize: CGSize?,
+                                            sourceSpace: String,
+                                            inputWasRAW: Bool,
+                                            lensCorrection: Bool,
+                                            lensProfileID: String?,
+                                            lensCropFactor: Double,
+                                            lensFocalLength: Double,
+                                            filename: String) throws -> LoadedPhoto {
+        var image = image
+        var report = ProcessingReport()
+        if lensCorrection {
+            let corrected = try LensCorrection.shared.correct(image, properties: properties,
+                                                               profileID: lensProfileID,
+                                                               cropFactor: lensCropFactor,
+                                                               focalLength: lensFocalLength)
+            image = corrected.image
+            report = corrected.report
+        }
+        guard isUsableExtent(image.extent) else {
+            throw AtelierError.imageRead("图像尺寸无效：\(filename)")
+        }
+        try validateProcessingExtent(image.extent, filename: filename)
+
+        var outputProperties = properties
+        if let rawAnalysis {
+            outputProperties["PhotoAtelierRAWAnalysis"] = rawAnalysis
+        }
+        outputProperties[kCGImagePropertyOrientation as String] = 1
+        if var tiff = outputProperties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff["Orientation"] = 1
+            outputProperties[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        if let fullSize {
+            outputProperties[kCGImagePropertyPixelWidth as String] = Int(max(1, fullSize.width.rounded()))
+            outputProperties[kCGImagePropertyPixelHeight as String] = Int(max(1, fullSize.height.rounded()))
+        }
+        report.inputWasRAW = inputWasRAW
+        report.sourceColorSpace = sourceSpace
+        return LoadedPhoto(image: image, properties: outputProperties, report: report)
+    }
+
+    /// Slow path used only when ImageIO cannot create a thumbnail. It still
+    /// bounds the preview, but pays the full decode once.
+    private static func loadPreviewFallback(url: URL, maxDimension: Int,
+                                            lensCorrection: Bool, lensProfileID: String?,
+                                            lensCropFactor: Double,
+                                            lensFocalLength: Double) throws -> LoadedPhoto {
+        let decoded = try load(url: url, lensCorrection: false,
+                               lensProfileID: lensProfileID,
+                               lensCropFactor: lensCropFactor,
+                               lensFocalLength: lensFocalLength)
+        let extent = decoded.image.extent
+        let longest = max(extent.width, extent.height)
+        let scale = longest.isFinite && longest > 0
+            ? min(1, CGFloat(maxDimension) / longest) : 1
+        var image = decoded.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        var report = decoded.report
+        if lensCorrection {
+            let corrected = try LensCorrection.shared.correct(image, properties: decoded.properties,
+                                                               profileID: lensProfileID,
+                                                               cropFactor: lensCropFactor,
+                                                               focalLength: lensFocalLength)
+            image = corrected.image
+            report = corrected.report
+        }
+        guard isUsableExtent(image.extent) else {
+            throw AtelierError.imageRead("图像尺寸无效：\(url.lastPathComponent)")
+        }
+        try validateProcessingExtent(image.extent, filename: url.lastPathComponent)
+        report.inputWasRAW = decoded.report.inputWasRAW
+        report.sourceColorSpace = decoded.report.sourceColorSpace
+        return LoadedPhoto(image: image, properties: decoded.properties, report: report)
+    }
+
+    /// Full oriented pixel size from ImageIO source properties. The preview
+    /// image is smaller, but report metadata must keep describing the photo.
+    private static func orientedSourceSize(_ properties: [String: Any]) -> CGSize? {
+        guard let width = (properties[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        let orientation = sourceOrientation(properties)
+        if (5...8).contains(orientation) {
+            return CGSize(width: height, height: width)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    private static func sourceOrientation(_ properties: [String: Any]) -> UInt32 {
+        let root = (properties[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value
+        let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        let nested = (tiff?[kCGImagePropertyTIFFOrientation as String] as? NSNumber)?.uint32Value
+        let value = root ?? nested ?? 1
+        return (1...8).contains(value) ? value : 1
+    }
+
+    private static func decodeRAW(url: URL, properties: [String: Any],
+                                  previewMaxDimension: Int? = nil) throws
+        -> (image: CIImage, sourceColorSpace: String, analysis: [String: Any],
+            properties: [String: Any], fullSize: CGSize) {
         guard let rawFilter = CIRAWFilter(imageURL: url) else {
             throw rawReadError(url.lastPathComponent)
         }
         let decoderProperties = rawFilter.properties as? [String: Any] ?? properties
 
-        // CIRAWFilter's nativeSize is the full, unrotated sensor image. Keep the
-        // full-resolution scale and reject oversized inputs before requesting output.
-        rawFilter.scaleFactor = 1
-        rawFilter.isDraftModeEnabled = false
+        // CIRAWFilter's nativeSize is the full, unrotated sensor image. Validate
+        // the native dimensions first, then let preview callers request a smaller
+        // demosaic; export callers keep the full-resolution scale.
         let nativeSize = rawFilter.nativeSize
+        let previewScale: Float
+        if let previewMaxDimension {
+            let longest = max(nativeSize.width, nativeSize.height)
+            previewScale = longest > 0
+                ? Float(min(1, Double(previewMaxDimension) / Double(longest))) : 1
+        } else {
+            previewScale = 1
+        }
+        rawFilter.scaleFactor = previewScale
+        rawFilter.isDraftModeEnabled = false
         guard nativeSize.width.isFinite, nativeSize.height.isFinite,
               nativeSize.width > 0, nativeSize.height > 0 else {
             throw rawReadError(url.lastPathComponent)
@@ -126,6 +359,12 @@ public enum PhotoLoader {
         let orientation = try rawOrientation(from: decoderProperties, fallback: rawFilter.orientation,
                                              filename: url.lastPathComponent)
         rawFilter.orientation = orientation
+        let fullSize: CGSize
+        if (5...8).contains(orientation.rawValue) {
+            fullSize = CGSize(width: nativeSize.height, height: nativeSize.width)
+        } else {
+            fullSize = nativeSize
+        }
 
         // Keep the decoder's as-shot neutral values. CIRAWFilter exposes these as
         // decoder-derived temperature/tint values; do not replace them with a new WB.
@@ -180,7 +419,7 @@ public enum PhotoLoader {
             "tint": NSNull(),
             "provenance": "originalEXIF"
         ]
-        let analysis: [String: Any] = [
+        var analysis: [String: Any] = [
             "decoder": "CIRAWFilter",
             "decoderVersion": rawFilter.decoderVersion.rawValue,
             "workingColorSpace": "extendedLinearSRGB",
@@ -189,9 +428,13 @@ public enum PhotoLoader {
             "asShotWhiteBalance": asShotWhiteBalance,
             "originalEXIFWhiteBalance": originalEXIFWhiteBalance
         ]
+        if let previewMaxDimension {
+            analysis["previewScaleFactor"] = NSNumber(value: previewScale)
+            analysis["previewMaxDimension"] = NSNumber(value: previewMaxDimension)
+        }
         let colorSpaceName = decoded.colorSpace?.name as String? ?? "unknown decoder profile"
         return (decoded, "RAW decoder → extendedLinearSRGB (scene-linear; source \(colorSpaceName))",
-                analysis, decoderProperties)
+                analysis, decoderProperties, fullSize)
     }
 
     private static func rawOrientation(from properties: [String: Any],

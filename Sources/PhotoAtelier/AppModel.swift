@@ -75,6 +75,9 @@ final class AppModel: ObservableObject {
     /// Enabled only by `ATELIER_PROFILE=1`; see `ProcessingProfiler`.
     private static let previewProfilerLog = Logger(subsystem: "com.photoatelier.app",
                                                    category: "preview-timeline")
+    /// Preview proxy longest side. Export, native inspection and batch paths
+    /// keep decoding at full resolution.
+    private static let previewMaxDimension = 1_500
     @Published var inputRoot: URL?
     @Published var outputRoot: URL?
     @Published var photos: [PhotoItem] = []
@@ -988,6 +991,7 @@ final class AppModel: ObservableObject {
                 let cacheParts: [String] = [photo.url.path, String(settings.lensCorrection),
                                             settings.lensProfileID ?? "auto", String(settings.lensCropFactor),
                                             String(settings.lensFocalLength),
+                                            String(Self.previewMaxDimension),
                                             String(version.contentModificationDate?.timeIntervalSince1970 ?? 0),
                                             String(version.fileSize ?? 0)]
                 let cacheKey = cacheParts.joined(separator: ":")
@@ -999,13 +1003,15 @@ final class AppModel: ObservableObject {
                 if self.cachedPreviewKey == cacheKey, let cached = self.cachedPreview {
                     loaded = cached
                 } else {
-                    let decoded = try PhotoLoader.load(url: photo.url, lensCorrection: settings.lensCorrection,
-                                                       lensProfileID: settings.lensProfileID,
-                                                       lensCropFactor: settings.lensCropFactor,
-                                                       lensFocalLength: settings.lensFocalLength)
+                    let decoded = try PhotoLoader.loadPreview(
+                        url: photo.url, maxDimension: Self.previewMaxDimension,
+                        lensCorrection: settings.lensCorrection,
+                        lensProfileID: settings.lensProfileID,
+                        lensCropFactor: settings.lensCropFactor,
+                        lensFocalLength: settings.lensFocalLength)
                     try token.check()
                     let extent = decoded.image.extent
-                    let scale = min(1, 1500 / max(extent.width, extent.height))
+                    let scale = min(1, CGFloat(Self.previewMaxDimension) / max(extent.width, extent.height))
                     let scaled = decoded.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                     let working = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
                     let baked = try PreviewRaster.make(scaled, context: self.engine.context,
@@ -1139,7 +1145,7 @@ final class AppModel: ObservableObject {
                     let previewSummary = timeline.snapshot().summary
                     let engineSummary = output.profile?.summary ?? "engine-profile-off"
                     Self.previewProfilerLog.info(
-                        "preview \(previewSummary, privacy: .public) | engine \(engineSummary, privacy: .public)")
+                        "preview \(previewSummary, privacy: .public) | proxy \(Self.previewMaxDimension)px | engine \(engineSummary, privacy: .public)")
                 }
                 try token.check()
                 DispatchQueue.main.async {
