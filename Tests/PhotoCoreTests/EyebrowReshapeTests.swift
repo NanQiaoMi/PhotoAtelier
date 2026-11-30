@@ -574,4 +574,138 @@ final class EyebrowReshapeTests: XCTestCase {
                                   bounds: image.extent, format: .RGBA8, colorSpace: nil)
         return buffer
     }
+
+    // MARK: - 19. R10-2a: Head Roll Alignment
+
+    private func rotated(_ points: [CGPoint], by degrees: Double, around pivot: CGPoint) -> [CGPoint] {
+        let angle = degrees * Double.pi / 180
+        let cosine = cos(angle)
+        let sine = sin(angle)
+        return points.map { point in
+            let dx = Double(point.x - pivot.x)
+            let dy = Double(point.y - pivot.y)
+            return CGPoint(x: pivot.x + CGFloat(dx * cosine - dy * sine),
+                           y: pivot.y + CGFloat(dx * sine + dy * cosine))
+        }
+    }
+
+    private func rotatedFace(_ face: FaceLandmarkSet, by degrees: Double) -> FaceLandmarkSet {
+        let pivot = CGPoint(x: face.boundingBox.midX, y: face.boundingBox.midY)
+        return FaceLandmarkSet(
+            boundingBox: face.boundingBox,
+            confidence: face.confidence,
+            faceContour: rotated(face.faceContour, by: degrees, around: pivot),
+            leftEye: rotated(face.leftEye, by: degrees, around: pivot),
+            rightEye: rotated(face.rightEye, by: degrees, around: pivot),
+            leftEyebrow: rotated(face.leftEyebrow, by: degrees, around: pivot),
+            rightEyebrow: rotated(face.rightEyebrow, by: degrees, around: pivot),
+            nose: rotated(face.nose, by: degrees, around: pivot)
+        )
+    }
+
+    private func vectorLength(_ vector: SIMD2<Double>) -> Double {
+        (vector.x * vector.x + vector.y * vector.y).squareRoot()
+    }
+
+    func testTiltedHeadAlignsBrowLiftAndLengthWarpToFaceAxes() throws {
+        let (_, uprightFace) = makeTestFaceImage()
+        let tilted = rotatedFace(uprightFace, by: 25)
+        let frame = FaceLocalFrame(face: tilted)
+        let imageSize = CGSize(width: 400, height: 400)
+        let geometry = try XCTUnwrap(EyebrowGeometry(face: tilted, imageSize: imageSize))
+
+        // Tail lift: both tails must rise along the face's own up axis.
+        let liftField = EyebrowReshapeEngine.generateWarpField(
+            faces: [tilted],
+            settings: EyebrowReshapeSettings(enabled: true, browTailLift: 0.50),
+            imageSize: imageSize)
+        for tail in [geometry.leftTail, geometry.rightTail] {
+            let d = liftField.displacement(at: tail)
+            let alongRight = d.x * frame.rightAxis.x + d.y * frame.rightAxis.y
+            let alongUp = d.x * frame.upAxis.x + d.y * frame.upAxis.y
+            XCTAssertGreaterThan(alongUp, 1e-4, "tail lift must run along +up")
+            XCTAssertLessThan(abs(alongRight), alongUp * 0.35,
+                              "tail lift must not leak across the right axis")
+        }
+
+        // Length: the left tail extends outward (-right), the right tail (+right).
+        let lengthField = EyebrowReshapeEngine.generateWarpField(
+            faces: [tilted],
+            settings: EyebrowReshapeSettings(enabled: true, browLength: 0.50),
+            imageSize: imageSize)
+        let leftLength = lengthField.displacement(at: geometry.leftTail)
+        let rightLength = lengthField.displacement(at: geometry.rightTail)
+        XCTAssertLessThan(leftLength.x * frame.rightAxis.x + leftLength.y * frame.rightAxis.y, -1e-4,
+                          "left tail must extend along -right")
+        XCTAssertGreaterThan(rightLength.x * frame.rightAxis.x + rightLength.y * frame.rightAxis.y, 1e-4,
+                             "right tail must extend along +right")
+    }
+
+    func testTiltedSymmetricBrowsDoNotTriggerSymmetryCorrection() {
+        let imageSize = CGSize(width: 400, height: 400)
+        let pivot = CGPoint(x: 0.5, y: 0.5)
+
+        func symmetricFace(roll degrees: Double, shiftRightBrowUp shift: Double = 0) -> FaceLandmarkSet {
+            let leftBrow = [CGPoint(x: 0.28, y: 0.70),
+                            CGPoint(x: 0.36, y: 0.74),
+                            CGPoint(x: 0.45, y: 0.70)]
+            let rightBrow = [CGPoint(x: 0.55, y: 0.70 + shift),
+                             CGPoint(x: 0.64, y: 0.74 + shift),
+                             CGPoint(x: 0.72, y: 0.70 + shift)]
+            return FaceLandmarkSet(
+                boundingBox: CGRect(x: 0.20, y: 0.20, width: 0.60, height: 0.60),
+                leftEye: rotated([CGPoint(x: 0.38, y: 0.62)], by: degrees, around: pivot),
+                rightEye: rotated([CGPoint(x: 0.62, y: 0.62)], by: degrees, around: pivot),
+                leftEyebrow: rotated(leftBrow, by: degrees, around: pivot),
+                rightEyebrow: rotated(rightBrow, by: degrees, around: pivot)
+            )
+        }
+
+        let settings = EyebrowReshapeSettings(enabled: true, browSymmetry: 1.0)
+        let symmetricField = EyebrowReshapeEngine.generateWarpField(
+            faces: [symmetricFace(roll: 25)], settings: settings, imageSize: imageSize)
+        XCTAssertLessThan(symmetricField.maximumMagnitude, 1e-6,
+                          "a symmetric brow pair on a rolled head must not be levelled")
+
+        let asymmetricField = EyebrowReshapeEngine.generateWarpField(
+            faces: [symmetricFace(roll: 25, shiftRightBrowUp: 0.02)], settings: settings, imageSize: imageSize)
+        XCTAssertGreaterThan(asymmetricField.maximumMagnitude, 1e-4,
+                             "a real brow height difference must still be corrected")
+    }
+
+    func testMultiFaceBrowWarpProtectsBackgroundAndPreservesEveryFace() throws {
+        let imageSize = CGSize(width: 400, height: 400)
+        let settings = EyebrowReshapeSettings(enabled: true, browTailLift: 0.50)
+
+        func face(offsetX: Double, offsetY: Double, width: Double) -> FaceLandmarkSet {
+            FaceLandmarkSet(
+                boundingBox: CGRect(x: offsetX, y: offsetY, width: width, height: width * 0.9),
+                leftEye: [CGPoint(x: offsetX + width * 0.35, y: offsetY + width * 0.55)],
+                rightEye: [CGPoint(x: offsetX + width * 0.65, y: offsetY + width * 0.55)],
+                leftEyebrow: [CGPoint(x: offsetX + width * 0.20, y: offsetY + width * 0.72),
+                              CGPoint(x: offsetX + width * 0.42, y: offsetY + width * 0.74)],
+                rightEyebrow: [CGPoint(x: offsetX + width * 0.58, y: offsetY + width * 0.74),
+                               CGPoint(x: offsetX + width * 0.80, y: offsetY + width * 0.72)]
+            )
+        }
+
+        let faceA = face(offsetX: 0.02, offsetY: 0.02, width: 0.30)
+        let faceB = face(offsetX: 0.66, offsetY: 0.62, width: 0.32)
+        let field = EyebrowReshapeEngine.generateWarpField(
+            faces: [faceA, faceB], settings: settings, imageSize: imageSize)
+
+        let geometryA = try XCTUnwrap(EyebrowGeometry(face: faceA, imageSize: imageSize))
+        let geometryB = try XCTUnwrap(EyebrowGeometry(face: faceB, imageSize: imageSize))
+        XCTAssertGreaterThan(vectorLength(field.displacement(at: geometryA.leftTail)), 1e-4,
+                             "the first face must keep its warp")
+        XCTAssertGreaterThan(vectorLength(field.displacement(at: geometryB.rightTail)), 1e-4,
+                             "the second face must warp too")
+
+        for background in [CGPoint(x: 0.50, y: 0.50),
+                           CGPoint(x: 0.50, y: 0.10),
+                           CGPoint(x: 0.10, y: 0.90)] {
+            XCTAssertLessThan(vectorLength(field.displacement(at: background)), 1e-6,
+                              "background at \(background) must stay untouched")
+        }
+    }
 }
