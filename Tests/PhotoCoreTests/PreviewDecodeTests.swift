@@ -96,6 +96,7 @@ final class PreviewDecodeTests: XCTestCase {
 
         let preview = try PhotoLoader.loadPreview(url: url, maxDimension: 300, lensCorrection: false)
         let full = try PhotoLoader.load(url: url, lensCorrection: false)
+        XCTAssertNotNil(preview.image.colorSpace, "preview proxy must keep a color-space tag")
         let scale = min(1, CGFloat(300) / max(full.image.extent.width, full.image.extent.height))
         let legacy = full.image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
 

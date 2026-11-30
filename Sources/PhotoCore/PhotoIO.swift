@@ -180,13 +180,22 @@ public enum PhotoLoader {
                                            lensFocalLength: lensFocalLength)
         }
 
-        var image = CIImage(cgImage: thumbnail)
+        // ImageIO can return a thumbnail whose CGImage lost or changed its
+        // color-space tag (observed on macOS 15). Prefer the source profile
+        // so the proxy renders with the same transfer function as `load`;
+        // otherwise Core Image may treat sRGB bytes as linear and shift the
+        // preview by tens of 8-bit levels.
+        let sourceColorSpace = CIImage(contentsOf: sourceURL,
+                                       options: [.applyOrientationProperty: true])?.colorSpace
+        let colorSpace = sourceColorSpace ?? thumbnail.colorSpace
+        var image = colorSpace.map { CIImage(cgImage: thumbnail, options: [.colorSpace: $0]) }
+            ?? CIImage(cgImage: thumbnail)
         let longest = max(image.extent.width, image.extent.height)
         if longest.isFinite, longest > CGFloat(maxDimension) {
             let scale = CGFloat(maxDimension) / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        let sourceSpace = thumbnail.colorSpace?.name as String? ?? "系统默认"
+        let sourceSpace = colorSpace?.name as String? ?? "系统默认"
         return try finishPreviewDecode(image: image,
                                        properties: sourceProperties,
                                        rawAnalysis: nil,
