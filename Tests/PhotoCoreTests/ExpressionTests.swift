@@ -539,4 +539,177 @@ final class ExpressionTests: XCTestCase {
         XCTAssertEqual(hdrOut, 1.40, accuracy: 0.01,
                        "HDR pixels outside lip guide must pass through unclipped")
     }
+
+    // MARK: - 11. R9-2c Photo Light Response for the 3D Lip Pass
+
+    private func makeLinearImage(
+        width: Int = 400,
+        height: Int = 400,
+        _ color: (_ x: Double, _ y: Double) -> (Float, Float, Float)
+    ) -> CIImage {
+        let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var data = [Float](repeating: 0, count: width * height * 4)
+        for row in 0..<height {
+            let y = (Double(height - 1 - row) + 0.5) / Double(height)
+            for col in 0..<width {
+                let x = (Double(col) + 0.5) / Double(width)
+                let c = color(x, y)
+                let i = (row * width + col) * 4
+                data[i] = c.0; data[i + 1] = c.1; data[i + 2] = c.2; data[i + 3] = 1
+            }
+        }
+        return CIImage(
+            bitmapData: Data(bytes: &data, count: data.count * MemoryLayout<Float>.stride),
+            bytesPerRow: width * 16,
+            size: CGSize(width: width, height: height),
+            format: .RGBAf,
+            colorSpace: linear
+        )
+    }
+
+    private func renderedPixel(_ image: CIImage, x: Int, y: Int) -> (Float, Float, Float) {
+        let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var px = [Float](repeating: 0, count: 4)
+        context.render(image, toBitmap: &px, rowBytes: 16,
+                       bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                       format: .RGBAf, colorSpace: linear)
+        return (px[0], px[1], px[2])
+    }
+
+    /// A dark lip block over skin that is lit from one side. The lip itself is
+    /// identical on both halves, so any left/right difference in the pearl is
+    /// attributable to the light direction.
+    private func makeSplitLightLipImage(leftBright: Bool) -> CIImage {
+        makeLinearImage { x, y in
+            if x > 0.40 && x < 0.60 && y > 0.32 && y < 0.38 {
+                return (0.12, 0.06, 0.05)
+            }
+            let lit: (Float, Float, Float) = (0.78, 0.60, 0.48)
+            let shade: (Float, Float, Float) = (0.36, 0.28, 0.24)
+            if leftBright { return x < 0.5 ? lit : shade }
+            return x < 0.5 ? shade : lit
+        }
+    }
+
+    private func makeFlatSkinImage(
+        skin: (Float, Float, Float) = (0.78, 0.60, 0.48)
+    ) -> CIImage {
+        makeLinearImage { _, _ in skin }
+    }
+
+    func testLip3DHighlightFollowsPhotoLightDirection() {
+        let (_, face) = makeTestFaceImage()
+        let settings = ExpressionSettings(enabled: true, lip3DHighlight: 1.0)
+        let leftPillowX = 189, rightPillowX = 211, pillowY = 134
+
+        for leftBright in [true, false] {
+            let source = makeSplitLightLipImage(leftBright: leftBright)
+            let output = ExpressionEngine.apply(to: source, faces: [face], settings: settings).image
+
+            let before = renderedPixel(source, x: leftPillowX, y: pillowY)
+            let leftLift = renderedPixel(output, x: leftPillowX, y: pillowY).0 - before.0
+            let rightLift = renderedPixel(output, x: rightPillowX, y: pillowY).0 - before.0
+
+            if leftBright {
+                XCTAssertGreaterThan(leftLift, rightLift + 0.005,
+                                     "Lit-side lip pillow must carry the stronger pearl")
+            } else {
+                XCTAssertGreaterThan(rightLift, leftLift + 0.005,
+                                     "With light from the right, the right pillow must lead")
+            }
+        }
+    }
+
+    func testLip3DShadingPreservesHDRHeadroom() {
+        let (_, face) = makeTestFaceImage()
+        let source = makeLinearImage { _, _ in (1.40, 1.40, 1.40) }
+        let settings = ExpressionSettings(enabled: true, lip3DHighlight: 1.0)
+        let output = ExpressionEngine.apply(to: source, faces: [face], settings: settings).image
+
+        // Headroom is exhausted, so the pearl adds only its 0.35 floor — but the
+        // pixel must never fall back to the old hard clamp at 1.0.
+        let tubercle = renderedPixel(output, x: 200, y: 146)
+        XCTAssertGreaterThan(tubercle.0, 1.4001, "HDR lip highlights must keep their range")
+        XCTAssertLessThan(tubercle.0, 2.0)
+        XCTAssertEqual(renderedPixel(output, x: 20, y: 20).0, 1.40, accuracy: 0.01,
+                       "Pixels outside the lip guide must pass through untouched")
+    }
+
+    func testLipGrooveShadowInheritsPhotoShadowHue() {
+        let (_, face) = makeTestFaceImage()
+        let settings = ExpressionSettings(enabled: true, lip3DHighlight: 1.0)
+        let grooveX = 200, grooveY = 120
+
+        // Cool, blue-leaning shadow on the right half.
+        let coolShadow = makeLinearImage { x, y in
+            if x > 0.40 && x < 0.60 && y > 0.32 && y < 0.38 {
+                return (0.12, 0.06, 0.05)
+            }
+            let lit: (Float, Float, Float) = (0.78, 0.60, 0.48)
+            let shade: (Float, Float, Float) = (0.40, 0.33, 0.32)
+            return x < 0.5 ? lit : shade
+        }
+        let coolOut = ExpressionEngine.apply(to: coolShadow, faces: [face], settings: settings).image
+        let coolBefore = renderedPixel(coolShadow, x: grooveX, y: grooveY)
+        let coolAfter = renderedPixel(coolOut, x: grooveX, y: grooveY)
+        let coolRatioBefore = Double(coolBefore.2 / max(0.001, coolBefore.0))
+        let coolRatioAfter = Double(coolAfter.2 / max(0.001, coolAfter.0))
+        XCTAssertGreaterThan(coolRatioAfter, coolRatioBefore * 1.08,
+                             "A cool shadow must stay cool: blue is spared relative to red")
+
+        // The same groove in neutral light keeps its colour balance.
+        let flat = makeFlatSkinImage()
+        let flatOut = ExpressionEngine.apply(to: flat, faces: [face], settings: settings).image
+        let flatBefore = renderedPixel(flat, x: grooveX, y: grooveY)
+        let flatAfter = renderedPixel(flatOut, x: grooveX, y: grooveY)
+        let flatRatioBefore = Double(flatBefore.2 / max(0.001, flatBefore.0))
+        let flatRatioAfter = Double(flatAfter.2 / max(0.001, flatAfter.0))
+        XCTAssertEqual(flatRatioAfter, flatRatioBefore, accuracy: flatRatioBefore * 0.02,
+                       "A neutral photo must not gain a colour cast from the groove shadow")
+    }
+
+    func testLip3DGuideMaskWeightsPillowsTowardLitSide() {
+        let (_, face) = makeTestFaceImage()
+        let extent = CGRect(x: 0, y: 0, width: 400, height: 400)
+        let leftPillowX = 189, rightPillowX = 211, pillowY = 134
+
+        let litLeft = ExpressionEngine.makeLip3DGuideMask(faces: [face], extent: extent, lightX: -1)
+        let litRight = ExpressionEngine.makeLip3DGuideMask(faces: [face], extent: extent, lightX: 1)
+        let neutral = ExpressionEngine.makeLip3DGuideMask(faces: [face], extent: extent, lightX: 0)
+
+        let leftLL = renderedPixel(litLeft, x: leftPillowX, y: pillowY).0
+        let leftLR = renderedPixel(litRight, x: leftPillowX, y: pillowY).0
+        let rightLL = renderedPixel(litLeft, x: rightPillowX, y: pillowY).0
+        let rightLR = renderedPixel(litRight, x: rightPillowX, y: pillowY).0
+        let neutralLeft = renderedPixel(neutral, x: leftPillowX, y: pillowY).0
+        let neutralRight = renderedPixel(neutral, x: rightPillowX, y: pillowY).0
+
+        XCTAssertGreaterThan(leftLL, leftLR + 0.01,
+                             "Light from image-left must strengthen the left pillow")
+        XCTAssertGreaterThan(rightLR, rightLL + 0.01,
+                             "Light from image-right must strengthen the right pillow")
+        XCTAssertEqual(neutralLeft, neutralRight, accuracy: 0.01,
+                       "Unknown light direction must leave the pillows even")
+    }
+
+    func testLipHighlightInheritsPhotoSkinWarmth() {
+        let (_, face) = makeTestFaceImage()
+        // Warm lit skin around a neutral dark lip.
+        let source = makeLinearImage { x, y in
+            if x > 0.40 && x < 0.60 && y > 0.32 && y < 0.38 {
+                return (0.12, 0.08, 0.08)
+            }
+            return (0.80, 0.62, 0.46)
+        }
+        let settings = ExpressionSettings(enabled: true, lip3DHighlight: 1.0)
+        let output = ExpressionEngine.apply(to: source, faces: [face], settings: settings).image
+
+        let before = renderedPixel(source, x: 200, y: 146)
+        let after = renderedPixel(output, x: 200, y: 146)
+        let redLift = after.0 - before.0
+        let blueLift = after.2 - before.2
+        XCTAssertGreaterThan(redLift, 0.02)
+        XCTAssertGreaterThan(redLift, blueLift * 1.15,
+                             "The pearl must take the photo's warm lit hue, not neutral white")
+    }
 }

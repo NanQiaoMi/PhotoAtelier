@@ -30,30 +30,42 @@ public enum ExpressionEngine {
     kernel vec4 lip3DShadingKernel(
         sampler src,
         sampler guide,
-        vec4 params // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 params,         // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 highlightTone,  // R9-2c: photo's own lit skin colour (w = 1)
+        vec4 shadowTone      // R9-2c: shadow/lit per-channel ratio (w = 1)
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 g = sample(guide, samplerCoord(guide));
         vec3 col = c.rgb;
+        vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
 
         float hl = g.r * params.x;
         float sh = g.g * params.y;
 
-        // Specular highlight: headroom-attenuated pearlescent luminance boost
+        // R9-2c: the pearl highlight is tinted with the photograph's own lit
+        // skin instead of painted-on white, so a warm portrait or deep skin
+        // tone keeps its colour. Headroom attenuation is preserved: a lip that
+        // is already bright receives only a trace of extra light.
         if (hl > 0.001) {
-            col += (vec3(1.0) - min(col, vec3(1.0))) * (hl * 0.16);
+            float hlLuma = max(0.05, dot(highlightTone.rgb, lumaWeights));
+            vec3 hlHue = highlightTone.rgb / hlLuma;
+            float headroom = clamp(1.0 - dot(col, lumaWeights), 0.0, 1.0);
+            col += hlHue * (hl * 0.16) * (0.35 + 0.65 * headroom);
         }
-        // Micro-shadow: subtle deepening of labiomental groove
+        // Micro-shadow: subtle deepening of labiomental groove, inheriting the
+        // photo's own shadow colour so cool shadows stay cool.
         if (sh > 0.001) {
-            col *= (1.0 - sh * 0.14);
+            col *= (1.0 - sh * 0.14) * mix(vec3(1.0), shadowTone.rgb, 0.85);
         }
 
         // R3 (2026-11-14): pixels outside this module's guides pass through
         // unchanged. The engine works in extended-linear-sRGB, where highlights
         // above 1.0 are legitimate; the unconditional clamp used to clip every
         // highlight in the photograph whenever the slider was non-zero.
+        // R9-2c: inside the guides the lower bound alone is clamped, keeping
+        // the whole HDR headroom of the source.
         if (hl <= 0.001 && sh <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -93,13 +105,19 @@ public enum ExpressionEngine {
 
         // 2. 3D Lip Highlight & Micro-Shading
         if settings.lip3DHighlight > 0.001, let kernel = lip3DKernel {
-            let guide = makeLip3DGuideMask(faces: usableFaces, extent: image.extent)
+            // R9-2c: reuse the shared light-response read so the lip highlight
+            // and groove shadow belong to the same photograph as every other
+            // shading pass.
+            let lighting = FacialLightResponse.primarySample(for: usableFaces, in: image)
+            let guide = makeLip3DGuideMask(faces: usableFaces, extent: image.extent, lightX: lighting.lightX)
             let params = CIVector(x: CGFloat(settings.lip3DHighlight),
                                   y: CGFloat(settings.lip3DHighlight * 0.85),
                                   z: 0, w: 0)
             if let shaded = kernel.apply(extent: image.extent,
                                          roiCallback: { _, rect in rect },
-                                         arguments: [working, guide, params]) {
+                                         arguments: [working, guide, params,
+                                                     lighting.highlightToneVector,
+                                                     lighting.shadowToneVector]) {
                 working = shaded.cropped(to: image.extent)
             }
         }
@@ -339,9 +357,14 @@ public enum ExpressionEngine {
     // MARK: - 3D Lip Highlight & Micro-Shading Mask
 
     /// Renders specular highlights in Red channel and labiomental groove shadow in Green channel.
+    ///
+    /// R9-2c: `lightX` gently scales the two lower-lip pillow highlights so the
+    /// lit side keeps its pearl and the shadow side fades, matching the side
+    /// light that every other shading pass follows.
     public static func makeLip3DGuideMask(
         faces: [FaceLandmarkSet],
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double = 0
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -359,7 +382,7 @@ public enum ExpressionEngine {
 
         for face in faces {
             guard let g = ExpressionGeometry(face: face) else { continue }
-            renderFaceLip3D(g, in: ctx, extent: extent)
+            renderFaceLip3D(g, in: ctx, extent: extent, lightX: lightX)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -371,7 +394,8 @@ public enum ExpressionEngine {
     private static func renderFaceLip3D(
         _ g: ExpressionGeometry,
         in ctx: CGContext,
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double
     ) {
         let originX = extent.origin.x
         let originY = extent.origin.y
@@ -404,9 +428,17 @@ public enum ExpressionEngine {
         let pillowRadiusX = mwPixels * 0.14
         let pillowRadiusY = mhPixels * 0.24
 
-        ctx.setFillColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 0.70)
+        let faceMidX = g.boundingBox.midX * extent.width
+        let faceHalfWidth = max(1, g.boundingBox.width * extent.width * 0.5)
+        let leftWeight = lipPillowWeight(x: leftPillow.x, faceMidX: faceMidX,
+                                         halfWidth: faceHalfWidth, lightX: lightX)
+        let rightWeight = lipPillowWeight(x: rightPillow.x, faceMidX: faceMidX,
+                                          halfWidth: faceHalfWidth, lightX: lightX)
+
+        ctx.setFillColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 0.70 * leftWeight)
         ctx.fillEllipse(in: CGRect(x: leftPillow.x - pillowRadiusX, y: leftPillow.y - pillowRadiusY,
                                    width: pillowRadiusX * 2, height: pillowRadiusY * 2))
+        ctx.setFillColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 0.70 * rightWeight)
         ctx.fillEllipse(in: CGRect(x: rightPillow.x - pillowRadiusX, y: rightPillow.y - pillowRadiusY,
                                    width: pillowRadiusX * 2, height: pillowRadiusY * 2))
 
@@ -417,6 +449,22 @@ public enum ExpressionEngine {
         ctx.setFillColor(red: 0.0, green: 1.0, blue: 0.0, alpha: 0.75)
         ctx.fillEllipse(in: CGRect(x: groove.x - grooveRadiusX, y: groove.y - grooveRadiusY,
                                    width: grooveRadiusX * 2, height: grooveRadiusY * 2))
+    }
+
+    /// Gentle side modulation for the lower-lip pillows: the lit side keeps the
+    /// full pearl, the shadow side fades to at most 55% under strong side light.
+    private static func lipPillowWeight(
+        x: CGFloat,
+        faceMidX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.001, halfWidth > 0.5 else { return 1 }
+        let rel = Double((x - faceMidX) / halfWidth)
+        let side = rel * (lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, side * 2 + 0.5))
+        let strength = min(1, abs(lightX) / 0.6)
+        return CGFloat(1 - 0.45 * (1 - litPosition) * strength)
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {

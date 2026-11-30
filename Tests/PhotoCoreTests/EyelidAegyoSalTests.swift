@@ -1,8 +1,17 @@
 import XCTest
 import CoreImage
+import CoreGraphics
 @testable import PhotoCore
 
 final class EyelidAegyoSalTests: XCTestCase {
+
+    private static let sharedContext = CIContext(options: [
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
+        .outputColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
+        .workingFormat: CIFormat.RGBAf,
+        .cacheIntermediates: false
+    ])
+    private var context: CIContext { Self.sharedContext }
 
     // Helper: create a 512x512 synthetic test image
     private func makeTestImage() -> CIImage {
@@ -345,5 +354,210 @@ final class EyelidAegyoSalTests: XCTestCase {
             settings: perPersonSettings
         )
         XCTAssertEqual(outImage.extent, image.extent)
+    }
+
+    // MARK: - 9. R9-2c Photo Light Response
+
+    private func makeLinearImage(
+        width: Int = 512,
+        height: Int = 512,
+        _ color: (_ x: Double, _ y: Double) -> (Float, Float, Float)
+    ) -> CIImage {
+        let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var data = [Float](repeating: 0, count: width * height * 4)
+        for row in 0..<height {
+            let y = (Double(height - 1 - row) + 0.5) / Double(height)
+            for col in 0..<width {
+                let x = (Double(col) + 0.5) / Double(width)
+                let c = color(x, y)
+                let i = (row * width + col) * 4
+                data[i] = c.0; data[i + 1] = c.1; data[i + 2] = c.2; data[i + 3] = 1
+            }
+        }
+        return CIImage(
+            bitmapData: Data(bytes: &data, count: data.count * MemoryLayout<Float>.stride),
+            bytesPerRow: width * 16,
+            size: CGSize(width: width, height: height),
+            format: .RGBAf,
+            colorSpace: linear
+        )
+    }
+
+    private func renderedPixel(_ image: CIImage, x: Int, y: Int) -> (Float, Float, Float) {
+        let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var px = [Float](repeating: 0, count: 4)
+        context.render(image, toBitmap: &px, rowBytes: 16,
+                       bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                       format: .RGBAf, colorSpace: linear)
+        return (px[0], px[1], px[2])
+    }
+
+    /// The engine's landmarks are normalised (0...1); the older mock face in
+    /// this file is expressed in pixels and only exercises reports. The R9
+    /// tests need real guide coverage, so this face mirrors the same 512 px
+    /// geometry in normalised coordinates.
+    private func makeNormalizedFace() -> FaceLandmarkSet {
+        let leftCenter = CGPoint(x: 180.0 / 512.0, y: 320.0 / 512.0)
+        let rightCenter = CGPoint(x: 332.0 / 512.0, y: 320.0 / 512.0)
+        let rx = 30.0 / 512.0
+        let ry = 12.0 / 512.0
+        func eye(_ center: CGPoint) -> [CGPoint] {
+            (0..<8).map { i in
+                let angle = Double(i) / 8.0 * 2.0 * .pi
+                return CGPoint(x: center.x + CGFloat(cos(angle) * rx),
+                               y: center.y + CGFloat(sin(angle) * ry))
+            }
+        }
+        return FaceLandmarkSet(
+            boundingBox: CGRect(x: 100.0 / 512.0, y: 150.0 / 512.0,
+                                width: 312.0 / 512.0, height: 312.0 / 512.0),
+            leftEye: eye(leftCenter),
+            rightEye: eye(rightCenter),
+            leftPupil: leftCenter,
+            rightPupil: rightCenter
+        )
+    }
+
+    /// Skin split into a lit and a shadowed half only in the cheek band that
+    /// the light sampler reads, while the eye region stays uniform so both
+    /// eyes start from the same brightness.
+    private func makeCheekSplitImage(leftBright: Bool) -> CIImage {
+        makeLinearImage { x, y in
+            let inCheekBand = y > 255.0 / 512.0 && y < 295.0 / 512.0
+            if inCheekBand {
+                let lit: (Float, Float, Float) = (0.90, 0.70, 0.55)
+                let shade: (Float, Float, Float) = (0.35, 0.27, 0.22)
+                if leftBright { return x < 0.5 ? lit : shade }
+                return x < 0.5 ? shade : lit
+            }
+            return (0.62, 0.50, 0.42)
+        }
+    }
+
+    private func apply(_ image: CIImage, _ settings: EyelidAegyoSalSettings) -> CIImage {
+        EyelidAegyoSalRefinementEngine.apply(to: image, faces: [makeNormalizedFace()], settings: settings).image
+    }
+
+    func testEyelidCreaseHighlightFollowsLightDirection() {
+        let settings = EyelidAegyoSalSettings(
+            enabled: true, eyelidStyle: .parallel, eyelidStrength: 0.70
+        )
+        let ridgeY = 342, leftX = 180, rightX = 332
+
+        for leftBright in [true, false] {
+            let source = makeCheekSplitImage(leftBright: leftBright)
+            let output = apply(source, settings)
+
+            let before = renderedPixel(source, x: leftX, y: ridgeY)
+            let leftLift = renderedPixel(output, x: leftX, y: ridgeY).0 - before.0
+            let rightLift = renderedPixel(output, x: rightX, y: ridgeY).0 - before.0
+
+            if leftBright {
+                XCTAssertGreaterThan(leftLift, rightLift + 0.004,
+                                     "The lit-side lid ridge must carry the stronger highlight")
+            } else {
+                XCTAssertGreaterThan(rightLift, leftLift + 0.004)
+            }
+        }
+    }
+
+    func testAegyoSalHighlightAndShadowFollowLightDirection() {
+        let settings = EyelidAegyoSalSettings(
+            enabled: true, eyelidStyle: .off,
+            aegyoSalLuminance: 0.60, aegyoSalShadow: 0.50, aegyoSalWidth: 1.0
+        )
+        let ridgeY = 305, shadowY = 299, leftX = 180, rightX = 332
+
+        for leftBright in [true, false] {
+            let source = makeCheekSplitImage(leftBright: leftBright)
+            let output = apply(source, settings)
+
+            let baseL = renderedPixel(source, x: leftX, y: ridgeY)
+            let baseR = renderedPixel(source, x: rightX, y: ridgeY)
+            let leftLift = renderedPixel(output, x: leftX, y: ridgeY).0 - baseL.0
+            let rightLift = renderedPixel(output, x: rightX, y: ridgeY).0 - baseR.0
+
+            let shadowBaseL = renderedPixel(source, x: leftX, y: shadowY)
+            let shadowBaseR = renderedPixel(source, x: rightX, y: shadowY)
+            let leftDarken = (shadowBaseL.0 - renderedPixel(output, x: leftX, y: shadowY).0) / shadowBaseL.0
+            let rightDarken = (shadowBaseR.0 - renderedPixel(output, x: rightX, y: shadowY).0) / shadowBaseR.0
+
+            if leftBright {
+                XCTAssertGreaterThan(leftLift, rightLift + 0.004,
+                                     "The lit-side aegyo ridge must be more prominent")
+                XCTAssertGreaterThan(rightDarken, leftDarken + 0.004,
+                                     "The shadow-side bottom crease must read deeper")
+            } else {
+                XCTAssertGreaterThan(rightLift, leftLift + 0.004)
+                XCTAssertGreaterThan(leftDarken, rightDarken + 0.004)
+            }
+        }
+    }
+
+    func testEyelidTapeGlareIsJudgedRelativeToSampledSkin() {
+        // Flat skin with two tape corridors: one clearly brighter than the
+        // sampled skin, one only slightly brighter. The old absolute
+        // `glare > 0.015` test concealed both; the relative test must leave the
+        // mild one alone.
+        let source = makeLinearImage { x, y in
+            let inTapeBand = y > 329.0 / 512.0 && y < 339.0 / 512.0
+            let px = x * 512.0
+            if inTapeBand && px > 150 && px < 210 {
+                return (0.90, 0.76, 0.63)
+            }
+            if inTapeBand && px > 302 && px < 362 {
+                return (0.78, 0.65, 0.54)
+            }
+            return (0.72, 0.60, 0.50)
+        }
+        let settings = EyelidAegyoSalSettings(
+            enabled: true, eyelidStyle: .off, tapeConceal: 0.80
+        )
+        let output = apply(source, settings)
+
+        let leftBefore = renderedPixel(source, x: 180, y: 334)
+        let leftAfter = renderedPixel(output, x: 180, y: 334)
+        let rightBefore = renderedPixel(source, x: 332, y: 334)
+        let rightAfter = renderedPixel(output, x: 332, y: 334)
+        let skinBefore = renderedPixel(source, x: 420, y: 334)
+        let skinAfter = renderedPixel(output, x: 420, y: 334)
+
+        XCTAssertLessThan(leftAfter.0, leftBefore.0 - 0.02,
+                          "A true glare must be blended toward the sampled skin")
+        XCTAssertEqual(rightAfter.0, rightBefore.0, accuracy: 0.004,
+                       "A mild sheen below the relative threshold must be left alone")
+        XCTAssertEqual(skinAfter.0, skinBefore.0, accuracy: 0.004,
+                       "Skin outside the tape corridor must be untouched")
+    }
+
+    func testEyelidShadingPreservesHDRHeadroom() {
+        let source = makeLinearImage { _, _ in (1.40, 1.40, 1.40) }
+        let settings = EyelidAegyoSalSettings(
+            enabled: true, eyelidStyle: .off, aegyoSalLuminance: 1.0
+        )
+        let output = apply(source, settings)
+
+        let ridge = renderedPixel(output, x: 180, y: 305)
+        XCTAssertGreaterThan(ridge.0, 1.4001, "HDR highlights must not be clamped back to 1.0")
+        XCTAssertLessThan(ridge.0, 2.0)
+        XCTAssertEqual(renderedPixel(output, x: 20, y: 20).0, 1.40, accuracy: 0.01)
+    }
+
+    func testNeutralLightKeepsBothEyesSymmetric() {
+        let source = makeLinearImage { _, _ in (0.62, 0.50, 0.42) }
+        let settings = EyelidAegyoSalSettings(
+            enabled: true, eyelidStyle: .parallel, eyelidStrength: 0.70,
+            aegyoSalLuminance: 0.50, aegyoSalShadow: 0.40
+        )
+        let output = apply(source, settings)
+
+        for (x, y) in [(180, 342), (180, 305), (180, 299)] {
+            let leftBefore = renderedPixel(source, x: x, y: y).0
+            let rightBefore = renderedPixel(source, x: 332, y: y).0
+            let leftAfter = renderedPixel(output, x: x, y: y).0
+            let rightAfter = renderedPixel(output, x: 332, y: y).0
+            XCTAssertEqual(leftAfter - leftBefore, rightAfter - rightBefore, accuracy: 0.005,
+                           "A photo with no side light must treat both eyes alike at y=\(y)")
+        }
     }
 }
