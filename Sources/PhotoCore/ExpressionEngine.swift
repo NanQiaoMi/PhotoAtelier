@@ -505,42 +505,15 @@ public struct ExpressionGeometry {
         let pts = face.outerLips.filter { $0.x.isFinite && $0.y.isFinite }
         guard pts.count >= 3 else { return nil }
 
-        let leftEyePts = face.leftEye.filter { $0.x.isFinite && $0.y.isFinite }
-        let rightEyePts = face.rightEye.filter { $0.x.isFinite && $0.y.isFinite }
-        let rAxis: SIMD2<Double>
-        let uAxis: SIMD2<Double>
-        if !leftEyePts.isEmpty, !rightEyePts.isEmpty {
-            let leftCenter = CGPoint(
-                x: leftEyePts.map(\.x).reduce(0, +) / CGFloat(leftEyePts.count),
-                y: leftEyePts.map(\.y).reduce(0, +) / CGFloat(leftEyePts.count)
-            )
-            let rightCenter = CGPoint(
-                x: rightEyePts.map(\.x).reduce(0, +) / CGFloat(rightEyePts.count),
-                y: rightEyePts.map(\.y).reduce(0, +) / CGFloat(rightEyePts.count)
-            )
-            var dx = Double(rightCenter.x - leftCenter.x)
-            var dy = Double(rightCenter.y - leftCenter.y)
-            let len = (dx * dx + dy * dy).squareRoot()
-            if len > 0.005 {
-                if dx < 0 {
-                    dx = -dx
-                    dy = -dy
-                }
-                rAxis = SIMD2<Double>(dx / len, dy / len)
-                uAxis = SIMD2<Double>(-rAxis.y, rAxis.x)
-            } else {
-                rAxis = SIMD2<Double>(1, 0)
-                uAxis = SIMD2<Double>(0, 1)
-            }
-        } else {
-            rAxis = SIMD2<Double>(1, 0)
-            uAxis = SIMD2<Double>(0, 1)
-        }
-        self.rightAxis = rAxis
-        self.upAxis = uAxis
+        // R10-1: the eye-line basis now comes from the shared FaceLocalFrame, so
+        // expression warps share one definition of "right" and "up" with every
+        // other head-roll-aware engine.
+        let frame = FaceLocalFrame(face: face)
+        self.rightAxis = frame.rightAxis
+        self.upAxis = frame.upAxis
 
-        let projR: (CGPoint) -> Double = { Double($0.x) * rAxis.x + Double($0.y) * rAxis.y }
-        let projU: (CGPoint) -> Double = { Double($0.x) * uAxis.x + Double($0.y) * uAxis.y }
+        let projR = frame.projectRight
+        let projU = frame.projectUp
 
         guard let minRPt = pts.min(by: { projR($0) < projR($1) }),
               let maxRPt = pts.max(by: { projR($0) < projR($1) }) else {
@@ -586,8 +559,8 @@ public struct ExpressionGeometry {
         self.upperVermilionCenter = CGPoint(x: center.x, y: (cBow.y + center.y) * 0.5)
         self.lowerVermilionCenter = CGPoint(x: center.x, y: (lBottom.y + center.y) * 0.5)
         self.labiomentalGroove = CGPoint(
-            x: max(0.0, Double(lBottom.x) - uAxis.x * h * 0.35),
-            y: max(0.0, Double(lBottom.y) - uAxis.y * h * 0.35)
+            x: max(0.0, Double(lBottom.x) - frame.upAxis.x * h * 0.35),
+            y: max(0.0, Double(lBottom.y) - frame.upAxis.y * h * 0.35)
         )
 
         // Corner height above the lip centre along head upAxis: positive when the
