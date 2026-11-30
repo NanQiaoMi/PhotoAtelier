@@ -22,31 +22,43 @@ public enum EyelidAegyoSalRefinementEngine {
         sampler eyelidGuide,
         sampler aegyoSalGuide,
         vec4 eyelidParams,   // x: eyelidStrength, y: tapeConceal, z: aegyoSalLuma, w: aegyoSalShadow
-        vec4 skinToneAnchor  // rgb: skin tone reference, a: reserved
+        vec4 skinToneAnchor, // rgb: photo's own lit skin tone, a: reserved
+        vec4 shadowTone      // R9-2c: shadow/lit per-channel ratio, a: reserved
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 el = sample(eyelidGuide, samplerCoord(eyelidGuide));
         vec4 as = sample(aegyoSalGuide, samplerCoord(aegyoSalGuide));
 
         vec3 col = c.rgb;
+        vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
+
+        // R9-2c: highlights inherit the photograph's own lit-skin hue and fade
+        // on already-bright skin; shadows inherit its shadow hue. Coefficients
+        // are tightened so a crease reads as a fold, not a black eyeliner.
+        float hlLuma = max(0.05, dot(skinToneAnchor.rgb, lumaWeights));
+        vec3 hlHue = skinToneAnchor.rgb / hlLuma;
+        float headroom = clamp(1.0 - dot(col, lumaWeights), 0.0, 1.0);
 
         // 1. Double Eyelid Crease Shadow & Highlight
         float creaseShadow = el.r * eyelidParams.x;
         float creaseHighlight = el.g * eyelidParams.x;
         if (creaseShadow > 0.001) {
-            col *= (1.0 - creaseShadow * 0.42);
+            col *= (1.0 - creaseShadow * 0.34) * mix(vec3(1.0), shadowTone.rgb, 0.85);
         }
         if (creaseHighlight > 0.001) {
-            col += (vec3(creaseHighlight * 0.14) * max(skinToneAnchor.rgb, vec3(0.5)));
+            col += hlHue * (creaseHighlight * 0.14) * (0.35 + 0.65 * headroom);
         }
 
         // 2. Eyelid Tape Concealing (suppress specular glare & step-edge contrast)
         float tapeWeight = el.b * eyelidParams.y;
         if (tapeWeight > 0.001) {
-            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            float anchorLuma = dot(skinToneAnchor.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float glare = max(0.0, luma - anchorLuma);
-            if (glare > 0.015) {
+            float luma = dot(col, lumaWeights);
+            float anchorLuma = dot(skinToneAnchor.rgb, lumaWeights);
+            // R9-2c: "glare" is judged relative to the sampled skin, not by a
+            // fixed absolute step, so the same tape conceals correctly on a
+            // bright and a deep-skin portrait.
+            if (luma > anchorLuma * 1.12) {
+                float glare = luma - anchorLuma;
                 col = mix(col, skinToneAnchor.rgb, clamp(glare * tapeWeight * 2.2, 0.0, 0.88));
             }
         }
@@ -54,22 +66,24 @@ public enum EyelidAegyoSalRefinementEngine {
         // 3. Aegyo Sal (卧蚕) Highlight Ridge
         float asLuma = as.r * eyelidParams.z;
         if (asLuma > 0.001) {
-            col += (vec3(asLuma * 0.20) * max(skinToneAnchor.rgb, vec3(0.65)));
+            col += hlHue * (asLuma * 0.20) * (0.35 + 0.65 * headroom);
         }
 
         // 4. Aegyo Sal (卧蚕) Bottom Crease Shadow
         float asShadow = as.g * eyelidParams.w;
         if (asShadow > 0.001) {
-            col *= (1.0 - asShadow * 0.36);
+            col *= (1.0 - asShadow * 0.28) * mix(vec3(1.0), shadowTone.rgb, 0.85);
         }
 
         // R3 (2026-11-14, second pass): untouched pixels pass through unchanged;
         // an unconditional clamp clipped every extended-range highlight in the
         // photo whenever this pass was enabled.
+        // R9-2c: inside the guides only the lower bound is clamped, so HDR
+        // headroom survives.
         float eyelidWeight = max(creaseShadow, max(creaseHighlight,
                               max(tapeWeight, max(asLuma, asShadow))));
         if (eyelidWeight <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -96,9 +110,18 @@ public enum EyelidAegyoSalRefinementEngine {
         }
 
         let extent = image.extent
-        let eyelidGuide = makeEyelidGuideMask(faces: faces, extent: extent, settings: validated)
-        let aegyoSalGuide = makeAegyoSalGuideMask(faces: faces, extent: extent, settings: validated)
-        let skinTone = estimateAverageSkinTone(image: image, faces: faces)
+        // R9-2c: guide weights and kernel tones follow the photograph's own
+        // light. Each face is sampled once; the two guide masks share the read.
+        let lightSamples = faces.map { FacialLightResponse.sample(for: $0, in: image) }
+        let lightXByFace = lightSamples.map(\.lightX)
+        let eyelidGuide = makeEyelidGuideMask(faces: faces, extent: extent, settings: validated,
+                                              lightXByFace: lightXByFace)
+        let aegyoSalGuide = makeAegyoSalGuideMask(faces: faces, extent: extent, settings: validated,
+                                                  lightXByFace: lightXByFace)
+        let lighting = FacialLightResponse.primarySample(for: faces, in: image)
+        let anchor = lighting.isNeutralFallback
+            ? SIMD3<Double>(0.82, 0.64, 0.54)
+            : lighting.highlightTone
 
         guard let k = kernel else {
             return (image, EyelidAegyoSalReport(applied: false, faceCount: faces.count, note: "CIColorKernel 编译失败。"))
@@ -110,11 +133,11 @@ public enum EyelidAegyoSalRefinementEngine {
             z: CGFloat(validated.aegyoSalLuminance),
             w: CGFloat(validated.aegyoSalShadow)
         )
-        let anchorVector = CIVector(x: skinTone.x, y: skinTone.y, z: skinTone.z, w: 1.0)
+        let anchorVector = CIVector(x: CGFloat(anchor.x), y: CGFloat(anchor.y), z: CGFloat(anchor.z), w: 1.0)
 
         guard let output = k.apply(
             extent: extent,
-            arguments: [image, eyelidGuide, aegyoSalGuide, params, anchorVector]
+            arguments: [image, eyelidGuide, aegyoSalGuide, params, anchorVector, lighting.shadowToneVector]
         ) else {
             return (image, EyelidAegyoSalReport(applied: false, faceCount: faces.count, note: "着色器计算输出为空。"))
         }
@@ -153,10 +176,15 @@ public enum EyelidAegyoSalRefinementEngine {
     // MARK: - Guide Mask Generation
 
     /// Renders eyelid crease shadow (R), upper highlight (G), and tape candidate corridor (B).
+    ///
+    /// R9-2c: `lightXByFace` (one entry per face, same order) weights each
+    /// eye's guide by the face's own light direction — the crease highlight
+    /// strengthens on the lit side and the crease shadow on the shadow side.
     public static func makeEyelidGuideMask(
         faces: [FaceLandmarkSet],
         extent: CGRect,
-        settings: EyelidAegyoSalSettings
+        settings: EyelidAegyoSalSettings,
+        lightXByFace: [Double]? = nil
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -171,9 +199,16 @@ public enum EyelidAegyoSalRefinementEngine {
 
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
-        for face in faces {
-            renderEyeEyelidGuide(face.leftEye, isLeftEye: true, in: ctx, extent: extent, settings: settings)
-            renderEyeEyelidGuide(face.rightEye, isLeftEye: false, in: ctx, extent: extent, settings: settings)
+        for (index, face) in faces.enumerated() {
+            let lightX = lightXByFace.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? 0
+            let faceMidX = face.boundingBox.midX * extent.width
+            let faceHalfWidth = max(1, face.boundingBox.width * extent.width * 0.5)
+            renderEyeEyelidGuide(face.leftEye, isLeftEye: true, in: ctx, extent: extent,
+                                 settings: settings, lightX: lightX,
+                                 faceMidX: faceMidX, faceHalfWidth: faceHalfWidth)
+            renderEyeEyelidGuide(face.rightEye, isLeftEye: false, in: ctx, extent: extent,
+                                 settings: settings, lightX: lightX,
+                                 faceMidX: faceMidX, faceHalfWidth: faceHalfWidth)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -183,10 +218,15 @@ public enum EyelidAegyoSalRefinementEngine {
     }
 
     /// Renders aegyo sal highlight ridge (R) and bottom crease shadow (G).
+    ///
+    /// R9-2c: `lightXByFace` (one entry per face, same order) strengthens each
+    /// eye's ridge highlight on the lit side and its bottom shadow on the
+    /// shadow side.
     public static func makeAegyoSalGuideMask(
         faces: [FaceLandmarkSet],
         extent: CGRect,
-        settings: EyelidAegyoSalSettings
+        settings: EyelidAegyoSalSettings,
+        lightXByFace: [Double]? = nil
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -201,9 +241,16 @@ public enum EyelidAegyoSalRefinementEngine {
 
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
-        for face in faces {
-            renderEyeAegyoSalGuide(face.leftEye, isLeftEye: true, in: ctx, extent: extent, settings: settings)
-            renderEyeAegyoSalGuide(face.rightEye, isLeftEye: false, in: ctx, extent: extent, settings: settings)
+        for (index, face) in faces.enumerated() {
+            let lightX = lightXByFace.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? 0
+            let faceMidX = face.boundingBox.midX * extent.width
+            let faceHalfWidth = max(1, face.boundingBox.width * extent.width * 0.5)
+            renderEyeAegyoSalGuide(face.leftEye, isLeftEye: true, in: ctx, extent: extent,
+                                   settings: settings, lightX: lightX,
+                                   faceMidX: faceMidX, faceHalfWidth: faceHalfWidth)
+            renderEyeAegyoSalGuide(face.rightEye, isLeftEye: false, in: ctx, extent: extent,
+                                   settings: settings, lightX: lightX,
+                                   faceMidX: faceMidX, faceHalfWidth: faceHalfWidth)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -219,12 +266,19 @@ public enum EyelidAegyoSalRefinementEngine {
         isLeftEye: Bool,
         in ctx: CGContext,
         extent: CGRect,
-        settings: EyelidAegyoSalSettings
+        settings: EyelidAegyoSalSettings,
+        lightX: Double,
+        faceMidX: CGFloat,
+        faceHalfWidth: CGFloat
     ) {
         guard eyePoints.count >= 4 else { return }
         let pxPoints = eyePoints.map { CGPoint(x: $0.x * extent.width, y: $0.y * extent.height) }
         guard let (inner, outer, midY, eyeHeight) = canthiAndMetrics(pxPoints, isLeftEye: isLeftEye) else { return }
         guard eyeHeight > 4 else { return }
+
+        let eyeMidX = (inner.x + outer.x) * 0.5
+        let weights = sideWeights(x: eyeMidX, faceMidX: faceMidX,
+                                  halfWidth: faceHalfWidth, lightX: lightX)
 
         let steps = 30
         var creasePoints: [CGPoint] = []
@@ -283,7 +337,7 @@ public enum EyelidAegyoSalRefinementEngine {
         // 2. Crease Shadow Line (Red channel)
         if settings.eyelidStyle != .off, settings.eyelidStrength > 0, creasePoints.count >= 2 {
             ctx.saveGState()
-            ctx.setStrokeColor(red: 1.0, green: 0, blue: 0, alpha: 0.90)
+            ctx.setStrokeColor(red: 1.0, green: 0, blue: 0, alpha: 0.90 * weights.shadow)
             ctx.setLineWidth(max(1.5, eyeHeight * 0.08))
             ctx.setLineCap(.round)
             ctx.beginPath()
@@ -296,7 +350,7 @@ public enum EyelidAegyoSalRefinementEngine {
 
             // 3. Crease Upper Highlight Ridge (Green channel)
             ctx.saveGState()
-            ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.70)
+            ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.70 * weights.lit)
             ctx.setLineWidth(max(2.0, eyeHeight * 0.16))
             ctx.setLineCap(.round)
             ctx.beginPath()
@@ -316,12 +370,19 @@ public enum EyelidAegyoSalRefinementEngine {
         isLeftEye: Bool,
         in ctx: CGContext,
         extent: CGRect,
-        settings: EyelidAegyoSalSettings
+        settings: EyelidAegyoSalSettings,
+        lightX: Double,
+        faceMidX: CGFloat,
+        faceHalfWidth: CGFloat
     ) {
         guard eyePoints.count >= 4 else { return }
         let pxPoints = eyePoints.map { CGPoint(x: $0.x * extent.width, y: $0.y * extent.height) }
         guard let (inner, outer, midY, eyeHeight) = canthiAndMetrics(pxPoints, isLeftEye: isLeftEye) else { return }
         guard eyeHeight > 4 else { return }
+
+        let eyeMidX = (inner.x + outer.x) * 0.5
+        let weights = sideWeights(x: eyeMidX, faceMidX: faceMidX,
+                                  halfWidth: faceHalfWidth, lightX: lightX)
 
         let steps = 30
         let rollThickness = eyeHeight * 0.42 * CGFloat(settings.aegyoSalWidth)
@@ -346,7 +407,7 @@ public enum EyelidAegyoSalRefinementEngine {
         // 1. Aegyo Sal Highlight Ridge (Red channel of aegyoSalGuide)
         if settings.aegyoSalLuminance > 0, highlightPoints.count >= 2 {
             ctx.saveGState()
-            ctx.setStrokeColor(red: 1.0, green: 0, blue: 0, alpha: 0.85)
+            ctx.setStrokeColor(red: 1.0, green: 0, blue: 0, alpha: 0.85 * weights.lit)
             ctx.setLineWidth(max(2.0, rollThickness * 0.50))
             ctx.setLineCap(.round)
             ctx.beginPath()
@@ -361,7 +422,7 @@ public enum EyelidAegyoSalRefinementEngine {
         // 2. Aegyo Sal Bottom Crease Shadow (Green channel of aegyoSalGuide)
         if settings.aegyoSalShadow > 0, shadowPoints.count >= 2 {
             ctx.saveGState()
-            ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85)
+            ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85 * weights.shadow)
             ctx.setLineWidth(max(1.5, rollThickness * 0.32))
             ctx.setLineCap(.round)
             ctx.beginPath()
@@ -393,9 +454,22 @@ public enum EyelidAegyoSalRefinementEngine {
         return (inner, outer, midY, eyeHeight)
     }
 
-    private static func estimateAverageSkinTone(image: CIImage, faces: [FaceLandmarkSet]) -> CIVector {
-        // Return natural warm skin reference (0.82, 0.64, 0.54)
-        return CIVector(x: 0.82, y: 0.64, z: 0.54)
+    /// R9-2c side weights for one eye: `lit` keeps 100% on the lit side and
+    /// fades to 55% on the shadow side, `shadow` the mirror image (fades to
+    /// 45% on the lit side). Neutral light leaves both at 1.
+    private static func sideWeights(
+        x: CGFloat,
+        faceMidX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> (lit: CGFloat, shadow: CGFloat) {
+        guard abs(lightX) > 0.001, halfWidth > 0.5 else { return (1, 1) }
+        let rel = Double((x - faceMidX) / halfWidth)
+        let side = rel * (lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, side * 2 + 0.5))
+        let strength = min(1, abs(lightX) / 0.6)
+        return (CGFloat(1 - 0.45 * (1 - litPosition) * strength),
+                CGFloat(1 - 0.55 * litPosition * strength))
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {
