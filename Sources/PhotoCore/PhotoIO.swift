@@ -180,22 +180,17 @@ public enum PhotoLoader {
                                            lensFocalLength: lensFocalLength)
         }
 
-        // ImageIO can return a thumbnail whose CGImage lost or changed its
-        // color-space tag (observed on macOS 15). Prefer the source profile
-        // so the proxy renders with the same transfer function as `load`;
-        // otherwise Core Image may treat sRGB bytes as linear and shift the
-        // preview by tens of 8-bit levels.
-        let sourceColorSpace = CIImage(contentsOf: sourceURL,
-                                       options: [.applyOrientationProperty: true])?.colorSpace
-        let colorSpace = sourceColorSpace ?? thumbnail.colorSpace
-        var image = colorSpace.map { CIImage(cgImage: thumbnail, options: [.colorSpace: $0]) }
-            ?? CIImage(cgImage: thumbnail)
+        // Some PNG sources come back from ImageIO as premultiplied alpha-first
+        // (ARGB) thumbnails. Core Image reads those bytes as RGBA, so every
+        // channel landed one byte off. Normalize the byte order first.
+        let rgbaThumbnail = rgbaOrderedThumbnail(thumbnail)
+        var image = CIImage(cgImage: rgbaThumbnail)
         let longest = max(image.extent.width, image.extent.height)
         if longest.isFinite, longest > CGFloat(maxDimension) {
             let scale = CGFloat(maxDimension) / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        let sourceSpace = colorSpace?.name as String? ?? "系统默认"
+        let sourceSpace = thumbnail.colorSpace?.name as String? ?? "系统默认"
         return try finishPreviewDecode(image: image,
                                        properties: sourceProperties,
                                        rawAnalysis: nil,
@@ -207,6 +202,26 @@ public enum PhotoLoader {
                                        lensCropFactor: lensCropFactor,
                                        lensFocalLength: lensFocalLength,
                                        filename: sourceURL.lastPathComponent)
+    }
+
+    /// Returns `thumbnail` unchanged unless its alpha is stored first. Core
+    /// Image misreads premultiplied alpha-first bytes as RGBA, so those are
+    /// redrawn at the same size into premultiplied RGBA. The copy is exact: no
+    /// resampling, same color space.
+    private static func rgbaOrderedThumbnail(_ thumbnail: CGImage) -> CGImage {
+        guard thumbnail.alphaInfo == .premultipliedFirst || thumbnail.alphaInfo == .first else {
+            return thumbnail
+        }
+        let space = thumbnail.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)
+        guard let space, space.model == .rgb,
+              let context = CGContext(data: nil, width: thumbnail.width, height: thumbnail.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return thumbnail
+        }
+        context.interpolationQuality = .none
+        context.draw(thumbnail, in: CGRect(x: 0, y: 0, width: thumbnail.width, height: thumbnail.height))
+        return context.makeImage() ?? thumbnail
     }
 
     /// Shared tail for both preview decode paths: apply lens correction on the
