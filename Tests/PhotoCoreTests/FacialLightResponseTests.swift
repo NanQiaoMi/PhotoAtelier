@@ -124,8 +124,8 @@ final class FacialLightResponseTests: XCTestCase {
 
         XCTAssertLessThan(leftSample.lightX, -0.3)
         XCTAssertGreaterThan(rightSample.lightX, 0.3)
-        XCTAssertGreaterThan(leftSample.lightX * rightSample.lightX, -1,
-                             "两张受光方向相反的脸必须各自得到相反符号，互不污染")
+        XCTAssertLessThan(leftSample.lightX * rightSample.lightX, 0,
+                          "两张受光方向相反的脸必须各自得到相反符号，互不污染")
     }
 
     // MARK: - 4. Neutral fallback
