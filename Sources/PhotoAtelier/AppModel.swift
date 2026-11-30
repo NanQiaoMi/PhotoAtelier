@@ -4667,115 +4667,129 @@ extension AppModel {
         performUndoableEdit("portrait.preset.\(preset.id)") {
             switch preset.id {
             case "high_fashion_bone":
+                // R11-1: commercial retouching keeps bone shading at 0.15–0.28
+                // and structural warps within ±0.08–0.18. The old 0.35–0.50
+                // stack read as painted-on contour rather than bone structure.
                 var bone = FacialBoneContourSettings(enabled: true)
-                bone.facialFolding = 0.40
-                bone.tZoneHighlight = 0.50
-                bone.cZoneHighlight = 0.45
-                bone.cheekContourShadow = 0.35
-                bone.jawlineShadow = 0.40
-                bone.philtrumHighlight = 0.35
+                bone.facialFolding = 0.22
+                bone.tZoneHighlight = 0.20
+                bone.cZoneHighlight = 0.18
+                bone.cheekContourShadow = 0.16
+                bone.jawlineShadow = 0.18
+                bone.philtrumHighlight = 0.15
                 bone.contourToneWarmth = 0.05
                 adjustments.facialBoneContour = bone
 
                 var fc = FacialContourSettings(enabled: true)
-                fc.templePlump = 0.25
-                fc.cheekboneNarrow = 0.25
-                fc.cheekPlump = 0.20
-                fc.contour3DShading = 0.30
+                fc.templePlump = 0.12
+                fc.cheekboneNarrow = 0.14
+                fc.cheekPlump = 0.10
+                fc.contour3DShading = 0.15
                 adjustments.facialContour = fc
 
                 var jc = JawChinReshapeSettings(enabled: true)
-                jc.jawWidth = -0.25
-                jc.chinLength = 0.15
-                jc.chinContour = 0.30
-                jc.jawlineTighten = 0.35
+                jc.jawWidth = -0.12
+                jc.chinLength = 0.10
+                jc.chinContour = 0.14
+                jc.jawlineTighten = 0.12
                 adjustments.jawChinReshape = jc
 
             case "cool_supermodel":
+                // R11-1: keep the cool, sculpted read but bring eye/nose/brow
+                // warps into the ±0.08–0.15 micro-adjustment band and the brow
+                // texture/contour into its natural 0.15–0.28 range.
                 var eb = EyebrowReshapeSettings(enabled: true)
-                eb.browTailLift = 0.20
-                eb.wildBrowTexture = 0.45
-                eb.brow3DContour = 0.35
+                eb.browTailLift = 0.12
+                eb.wildBrowTexture = 0.25
+                eb.brow3DContour = 0.18
                 adjustments.eyebrowReshape = eb
 
                 var eye = EyeShapeSettings(enabled: true)
-                eye.eyeTilt = 0.15
-                eye.outerCanthoplasty = 0.20
+                eye.eyeTilt = 0.12
+                eye.outerCanthoplasty = 0.14
                 adjustments.eyeShape = eye
 
                 var bone = FacialBoneContourSettings(enabled: true)
-                bone.facialFolding = 0.30
-                bone.tZoneHighlight = 0.40
+                bone.facialFolding = 0.18
+                bone.tZoneHighlight = 0.20
                 bone.contourToneWarmth = -0.10
                 adjustments.facialBoneContour = bone
 
                 var nose = NoseReshapeSettings(enabled: true)
-                nose.noseTipSize = -0.25
-                nose.noseBridgeWidth = -0.20
+                nose.noseTipSize = -0.12
+                nose.noseBridgeWidth = -0.10
                 adjustments.noseReshape = nose
 
             case "soft_youthful":
+                // R11-1: the old smile/aegyo/philtrum stack was the main source
+                // of the "网红贴纸" look. A youthful preset should read as a
+                // relaxed, naturally rounder face, not an applied expression.
                 var eye = EyeShapeSettings(enabled: true)
-                eye.innerCanthoplasty = 0.20
-                eye.eyeRoundness = 0.25
-                eye.eyeVerticalPosition = -0.20
+                eye.innerCanthoplasty = 0.14
+                eye.eyeRoundness = 0.15
+                eye.eyeVerticalPosition = -0.14
                 adjustments.eyeShape = eye
 
                 var aegyo = EyelidAegyoSalSettings(enabled: true)
-                aegyo.aegyoSalLuminance = 0.45
-                aegyo.eyelidStrength = 0.40
+                aegyo.aegyoSalLuminance = 0.20
+                aegyo.eyelidStrength = 0.18
                 adjustments.eyelidAegyoSal = aegyo
 
                 var expr = ExpressionSettings(enabled: true)
-                expr.smileDegree = 0.30
-                expr.smileWidth = 0.15
-                expr.philtrumShortening = 0.35
-                expr.upperLipPlump = 0.20
+                expr.smileDegree = 0.12
+                expr.smileWidth = 0.07
+                expr.philtrumShortening = 0.14
+                expr.upperLipPlump = 0.10
                 adjustments.expression = expr
 
                 var fc = FacialContourSettings(enabled: true)
-                fc.templePlump = 0.35
-                fc.appleCheekLift = 0.35
+                fc.templePlump = 0.14
+                fc.appleCheekLift = 0.14
                 adjustments.facialContour = fc
 
                 var jc = JawChinReshapeSettings(enabled: true)
-                jc.chinShape = -0.25
+                jc.chinShape = -0.12
                 adjustments.jawChinReshape = jc
 
             case "studio_clarity":
+                // R11-1: studio retouching preserves pores; smoothing drops to
+                // 0.32–0.38 and dodge/burn to 0.22–0.28. Synthetic catchlights
+                // default to off — the photo's own eye highlight is kept.
                 var p = adjustments.portrait ?? PortraitRefinementSettings()
                 p.blemishStrength = 0.35
-                p.skinSmoothing = 0.55
-                p.dodgeBurn = 0.40
+                p.skinSmoothing = 0.35
+                p.dodgeBurn = 0.25
                 p.structure = 0.20
                 p.texture = 0.20
                 p.gloss = 0.25
                 adjustments.portrait = p
 
                 var fz = FacialZonalRefinementSettings(enabled: true)
-                fz.darkCircles = 0.35
-                fz.eyeBags = 0.30
-                fz.nasolabialFolds = 0.25
-                fz.antiShine = 0.45
+                fz.darkCircles = 0.24
+                fz.eyeBags = 0.22
+                fz.nasolabialFolds = 0.20
+                fz.antiShine = 0.28
                 adjustments.facialZonal = fz
 
                 var et = EyeTeethRefinementSettings(enabled: true)
-                et.scleraBloodshotRemoval = 0.35
-                et.teethStainRemoval = 0.40
-                et.irisClarity = 0.30
+                et.scleraBloodshotRemoval = 0.24
+                et.teethStainRemoval = 0.26
+                et.irisClarity = 0.24
                 et.catchlightPattern = .ringLight
-                et.catchlightStrength = 0.45
+                et.catchlightStrength = 0.0
                 adjustments.eyeTeeth = et
 
             case "masculine_sculpt":
+                // R11-1: masculine structure stays firm but within the
+                // 0.10–0.25 band; beard grooming is a cleanup, not an eraser.
                 var jc = JawChinReshapeSettings(enabled: true)
-                jc.jawWidth = 0.15
-                jc.jawlineTighten = 0.40
-                jc.chinContour = 0.30
+                jc.jawWidth = 0.12
+                jc.jawlineTighten = 0.18
+                jc.chinContour = 0.15
                 adjustments.jawChinReshape = jc
 
                 var fh = FacialHairSettings(enabled: true)
-                fh.beardShadowReduction = 0.45
+                fh.beardShadowReduction = 0.22
                 fh.moleManagement = .preserve
                 adjustments.facialHair = fh
 
@@ -4784,7 +4798,7 @@ extension AppModel {
                 // Masculine preset: half the smoothing of the studio look — the
                 // whole point of this preset is to keep beard shadow and skin
                 // character while cleaning up the rest.
-                p.skinSmoothing = 0.30
+                p.skinSmoothing = 0.20
                 p.dodgeBurn = 0.35
                 p.structure = 0.30
                 p.keepSpots = true
