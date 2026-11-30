@@ -29,30 +29,43 @@ public enum FacialContourEngine {
     kernel vec4 facialContour3DShadingKernel(
         sampler src,
         sampler guide,
-        vec4 params // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 params,        // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 highlightTone, // rgb: the photo's own lit-skin colour
+        vec4 shadowTone     // rgb: the photo's shadow/lit per-channel ratio
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 g = sample(guide, samplerCoord(guide));
         vec3 col = c.rgb;
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
         float hl = g.r * params.x;
         float sh = g.g * params.y;
 
-        // Apple cheek specular highlight (Red channel): +14% diffuse pearlescence
+        // R9 (2026-11-30): apple-cheek highlights lift toward the photo's own
+        // lit skin, limited by pixel headroom, instead of adding white paint.
         if (hl > 0.001) {
-            col += vec3(hl * 0.14);
+            float hlLum = max(0.05, dot(highlightTone.rgb, LUMA));
+            vec3 hlHue = highlightTone.rgb / hlLum;
+            float lum = dot(col, LUMA);
+            float headroom = clamp(1.0 - lum, 0.0, 1.0);
+            col += hlHue * (hl * 0.14) * (0.35 + 0.65 * headroom);
         }
-        // Lateral zygoma & temple micro-shadow (Green channel): -12% contour shading
+        // Lateral zygoma & temple shadow burns through the photo's own
+        // shadow-skin ratio instead of a fixed neutral multiplier.
         if (sh > 0.001) {
-            col *= (1.0 - sh * 0.12);
+            vec3 shHue = mix(vec3(1.0), shadowTone.rgb, 0.85);
+            col *= (1.0 - sh * 0.12) * shHue;
         }
 
         // R3 (2026-11-14): pixels outside this module's guides pass through
         // unchanged. The engine works in extended-linear-sRGB, where highlights
         // above 1.0 are legitimate; the unconditional clamp used to clip every
         // highlight in the photograph whenever the slider was non-zero.
+        //
+        // R9 (2026-11-30): the guided path only guards the lower bound now, so
+        // a legal HDR highlight under the guide keeps its headroom.
         if (hl <= 0.001 && sh <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -96,7 +109,9 @@ public enum FacialContourEngine {
 
         // 2. 3D Apple Cheek Highlight & Lateral Zygomatic Micro-Shading
         if settings.contour3DShading > 0.001, let kernel = facialContour3DShadingKernel {
-            let guide = makeContour3DGuideMask(faces: usableFaces, extent: working.extent)
+            let lighting = FacialLightResponse.primarySample(for: usableFaces, in: working)
+            let guide = makeContour3DGuideMask(faces: usableFaces, extent: working.extent,
+                                              lightX: lighting.lightX)
             let params = CIVector(
                 x: CGFloat(settings.contour3DShading),
                 y: CGFloat(settings.contour3DShading * 0.85),
@@ -106,7 +121,8 @@ public enum FacialContourEngine {
             if let shaded = kernel.apply(
                 extent: working.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: working.extent)
             }
@@ -156,7 +172,9 @@ public enum FacialContourEngine {
         }
 
         if settings.contour3DShading > 0.001, let kernel = facialContour3DShadingKernel {
-            let guide = makeContour3DGuideMask(faces: [face], extent: image.extent)
+            let lighting = FacialLightResponse.sample(for: face, in: working)
+            let guide = makeContour3DGuideMask(faces: [face], extent: image.extent,
+                                              lightX: lighting.lightX)
             let params = CIVector(
                 x: CGFloat(settings.contour3DShading),
                 y: CGFloat(settings.contour3DShading * 0.85),
@@ -166,7 +184,8 @@ public enum FacialContourEngine {
             if let shaded = kernel.apply(
                 extent: image.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: image.extent)
             }
@@ -366,9 +385,14 @@ public enum FacialContourEngine {
     // MARK: - 3D Contour Guide Mask
 
     /// Renders specular apple cheek highlight (Red channel) and lateral zygomatic/temporal micro-shading (Green channel).
+    ///
+    /// `lightX` (-1 left .. +1 right) keeps the apple-cheek highlight and the
+    /// lateral shadow on the side the light actually reaches, attenuating the
+    /// opposite side's structures instead of painting both cheeks equally.
     public static func makeContour3DGuideMask(
         faces: [FaceLandmarkSet],
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double = 0
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -385,7 +409,7 @@ public enum FacialContourEngine {
 
         for face in faces {
             guard let geometry = FacialContourGeometry(face: face, imageSize: extent.size) else { continue }
-            renderSingleFaceContour3DGuide(geometry: geometry, in: ctx, extent: extent)
+            renderSingleFaceContour3DGuide(geometry: geometry, in: ctx, extent: extent, lightX: lightX)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -397,7 +421,8 @@ public enum FacialContourEngine {
     private static func renderSingleFaceContour3DGuide(
         geometry: FacialContourGeometry,
         in ctx: CGContext,
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double
     ) {
         let fw = geometry.faceWidth * extent.width
         let fh = geometry.faceHeight * extent.height
@@ -411,19 +436,29 @@ public enum FacialContourEngine {
             x: geometry.rightAppleCheek.x * extent.width,
             y: geometry.rightAppleCheek.y * extent.height
         )
+        let faceMidX = geometry.boundingBox.midX * extent.width
+        let halfFaceWidth = max(1, fw * 0.5)
 
         // 1. 苹果肌高光点 (Red channel)
         ctx.saveGState()
-        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: 0.90)
         let highlightRadiusX = max(3.0, zw * 0.16)
         let highlightRadiusY = max(2.5, fh * 0.09)
 
+        // The highlight belongs on the lit apple cheek; the shadow-side one is
+        // attenuated instead of painted at full strength.
+        let leftHighlightAlpha = 0.90 * litSideWeight(
+            x: leftApple.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX)
+        let rightHighlightAlpha = 0.90 * litSideWeight(
+            x: rightApple.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX)
+
+        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: leftHighlightAlpha)
         ctx.fillEllipse(in: CGRect(
             x: leftApple.x - highlightRadiusX,
             y: leftApple.y - highlightRadiusY,
             width: highlightRadiusX * 2,
             height: highlightRadiusY * 2
         ))
+        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: rightHighlightAlpha)
         ctx.fillEllipse(in: CGRect(
             x: rightApple.x - highlightRadiusX,
             y: rightApple.y - highlightRadiusY,
@@ -434,7 +469,6 @@ public enum FacialContourEngine {
 
         // 2. 颧弓与颞部外侧柔光修容阴影 (Green channel)
         ctx.saveGState()
-        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85)
         ctx.setLineWidth(max(2.0, fw * 0.05))
         ctx.setLineCap(.round)
 
@@ -445,6 +479,8 @@ public enum FacialContourEngine {
         let leftCheek = CGPoint(x: geometry.leftCheekFossa.x * extent.width,
                                 y: geometry.leftCheekFossa.y * extent.height)
 
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85 * shadowSideWeight(
+            x: leftTemple.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX))
         ctx.beginPath()
         ctx.move(to: leftTemple)
         ctx.addQuadCurve(to: leftCheek, control: leftZygoma)
@@ -457,12 +493,44 @@ public enum FacialContourEngine {
         let rightCheek = CGPoint(x: geometry.rightCheekFossa.x * extent.width,
                                  y: geometry.rightCheekFossa.y * extent.height)
 
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85 * shadowSideWeight(
+            x: rightTemple.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX))
         ctx.beginPath()
         ctx.move(to: rightTemple)
         ctx.addQuadCurve(to: rightCheek, control: rightZygoma)
         ctx.strokePath()
 
         ctx.restoreGState()
+    }
+
+    /// 1 on the lit side, 0.30 on the shadow side.
+    private static func litSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = CGFloat(min(1.0, abs(lightX) / 0.6))
+        return 1.0 - 0.70 * (1 - litPosition) * strength
+    }
+
+    /// 1 on the shadow side, 0.45 on the lit side.
+    private static func shadowSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = CGFloat(min(1.0, abs(lightX) / 0.6))
+        return 1.0 - 0.55 * litPosition * strength
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {

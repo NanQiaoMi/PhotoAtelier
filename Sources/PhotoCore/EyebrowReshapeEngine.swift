@@ -29,28 +29,43 @@ public enum EyebrowReshapeEngine {
     kernel vec4 eyebrowReshapeKernel(
         sampler src,
         sampler guide,
-        vec4 params // x: highlightStrength, y: shadowStrength, z: wildBrowTexture, w: reserved
+        vec4 params,        // x: highlightStrength, y: shadowStrength, z: wildBrowTexture, w: reserved
+        vec4 highlightTone, // rgb: the photo's own lit-skin colour
+        vec4 shadowTone     // rgb: the photo's shadow/lit per-channel ratio
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 g = sample(guide, samplerCoord(guide));
         vec3 col = c.rgb;
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
         float hl = g.r * params.x;
         float sh = g.g * params.y;
         float wb = g.b * params.z;
 
-        // 1. Brow bone 3D highlight (Red channel): +15% pearlescent diffuse lift
+        // 1. Brow bone 3D highlight (Red channel).
+        // R9 (2026-11-30): the ridge lift borrows the photo's own lit-skin hue
+        // and scales with the pixel's remaining headroom instead of adding a
+        // flat +15% white, which turned into paint on already-bright skin.
         if (hl > 0.001) {
-            col += vec3(hl * 0.15);
+            float hlLum = max(0.05, dot(highlightTone.rgb, LUMA));
+            vec3 hlHue = highlightTone.rgb / hlLum;
+            float lum = dot(col, LUMA);
+            float headroom = clamp(1.0 - lum, 0.0, 1.0);
+            col += hlHue * (hl * 0.15) * (0.35 + 0.65 * headroom);
         }
-        // 2. Sub-brow orbital socket micro-shadow (Green channel): -12% deep-set shading
+        // 2. Sub-brow orbital socket micro-shadow (Green channel).
+        // Burns through the photo's shadow-skin ratio so the socket keeps the
+        // scene's colour cast instead of a fixed neutral multiplier.
         if (sh > 0.001) {
-            col *= (1.0 - sh * 0.12);
+            vec3 shHue = mix(vec3(1.0), shadowTone.rgb, 0.85);
+            col *= (1.0 - sh * 0.12) * shHue;
         }
-        // 3. Wild brow hair-stroke micro-contrast (Blue channel): enhances hair density & micro-fibers
+        // 3. Wild brow hair-stroke micro-contrast (Blue channel): enhances hair density & micro-fibers.
+        // The darkening term is bounded so extended-linear HDR pixels (luma > 1)
+        // cannot invert into a brightening pass.
         if (wb > 0.001) {
             float luma = dot(col, vec3(0.299, 0.587, 0.114));
-            float darkening = (1.0 - luma) * 0.18 + 0.04;
+            float darkening = (1.0 - clamp(luma, 0.0, 1.0)) * 0.18 + 0.04;
             col = mix(col, col * (1.0 - darkening), wb);
         }
 
@@ -58,8 +73,11 @@ public enum EyebrowReshapeEngine {
         // The engine works in extended-linear-sRGB, where highlights above 1.0
         // are legitimate; an unconditional clamp clipped the whole photograph's
         // highlights whenever this pass was enabled.
+        //
+        // R9 (2026-11-30): the guided path only guards the lower bound now, so
+        // a legal HDR highlight under the guide keeps its headroom.
         if (hl <= 0.001 && sh <= 0.001 && wb <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -104,7 +122,12 @@ public enum EyebrowReshapeEngine {
         // 2. Wild brow texture & 3D Brow Ridge Highlight / Sub-Brow Shading
         let hasTextureOrShading = settings.wildBrowTexture > 0.001 || settings.brow3DContour > 0.001
         if hasTextureOrShading, let kernel = eyebrowReshapeKernel {
-            let guide = makeEyebrowGuideMask(faces: usableFaces, extent: working.extent)
+            let lighting = FacialLightResponse.primarySample(for: usableFaces, in: working)
+            let guide = makeEyebrowGuideMask(
+                faces: usableFaces,
+                extent: working.extent,
+                lightX: lighting.lightX
+            )
             let params = CIVector(
                 x: CGFloat(settings.brow3DContour),
                 y: CGFloat(settings.brow3DContour * 0.85),
@@ -114,7 +137,8 @@ public enum EyebrowReshapeEngine {
             if let shaded = kernel.apply(
                 extent: working.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: working.extent)
             }
@@ -164,7 +188,12 @@ public enum EyebrowReshapeEngine {
 
         let hasTextureOrShading = settings.wildBrowTexture > 0.001 || settings.brow3DContour > 0.001
         if hasTextureOrShading, let kernel = eyebrowReshapeKernel {
-            let guide = makeEyebrowGuideMask(faces: [face], extent: image.extent)
+            let lighting = FacialLightResponse.sample(for: face, in: working)
+            let guide = makeEyebrowGuideMask(
+                faces: [face],
+                extent: image.extent,
+                lightX: lighting.lightX
+            )
             let params = CIVector(
                 x: CGFloat(settings.brow3DContour),
                 y: CGFloat(settings.brow3DContour * 0.85),
@@ -174,7 +203,8 @@ public enum EyebrowReshapeEngine {
             if let shaded = kernel.apply(
                 extent: image.extent,
                 roiCallback: { _, rect in rect },
-                arguments: [working, guide, params]
+                arguments: [working, guide, params,
+                            lighting.highlightToneVector, lighting.shadowToneVector]
             ) {
                 working = shaded.cropped(to: image.extent)
             }
@@ -360,9 +390,14 @@ public enum EyebrowReshapeEngine {
     // MARK: - 3D Contour & Texture Guide Mask
 
     /// Renders brow bone highlight (Red), sub-brow socket shadow (Green), and wild brow hair stroke mask (Blue).
+    ///
+    /// `lightX` (-1 left .. +1 right) places the ridge highlight on the brow the
+    /// light reaches and deepens the socket shadow on the opposite side; the
+    /// hair-stroke mask stays symmetric because it is intrinsic to the brow.
     public static func makeEyebrowGuideMask(
         faces: [FaceLandmarkSet],
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double = 0
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -379,7 +414,7 @@ public enum EyebrowReshapeEngine {
 
         for face in faces {
             guard let geometry = EyebrowGeometry(face: face, imageSize: extent.size) else { continue }
-            renderSingleFaceEyebrowGuide(geometry: geometry, in: ctx, extent: extent)
+            renderSingleFaceEyebrowGuide(geometry: geometry, in: ctx, extent: extent, lightX: lightX)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -391,7 +426,8 @@ public enum EyebrowReshapeEngine {
     private static func renderSingleFaceEyebrowGuide(
         geometry: EyebrowGeometry,
         in ctx: CGContext,
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double
     ) {
         let fw = geometry.faceWidth * extent.width
         let fh = geometry.faceHeight * extent.height
@@ -405,14 +441,19 @@ public enum EyebrowReshapeEngine {
         let rightTail = CGPoint(x: geometry.rightTail.x * extent.width, y: geometry.rightTail.y * extent.height)
         let rightHead = CGPoint(x: geometry.rightHead.x * extent.width, y: geometry.rightHead.y * extent.height)
 
+        let faceMidX = geometry.boundingBox.midX * extent.width
+        let halfFaceWidth = max(1, fw * 0.5)
+
         // 1. 眉弓骨 3D 柔光立体高光 (Red channel)
         ctx.saveGState()
-        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: 0.90)
         let hlRadiusX = max(3.0, bw * 0.22)
         let hlRadiusY = max(2.0, fh * 0.035)
 
         // 左眉骨迎光高光点（略偏外上方）
         let leftHL = CGPoint(x: leftArch.x - bw * 0.10, y: leftArch.y + fh * 0.02)
+        let leftHLAlpha = 0.90 * litSideWeight(
+            x: leftHL.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX)
+        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: leftHLAlpha)
         ctx.fillEllipse(in: CGRect(
             x: leftHL.x - hlRadiusX, y: leftHL.y - hlRadiusY,
             width: hlRadiusX * 2, height: hlRadiusY * 2
@@ -420,6 +461,9 @@ public enum EyebrowReshapeEngine {
 
         // 右眉骨迎光高光点
         let rightHL = CGPoint(x: rightArch.x + bw * 0.10, y: rightArch.y + fh * 0.02)
+        let rightHLAlpha = 0.90 * litSideWeight(
+            x: rightHL.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX)
+        ctx.setFillColor(red: 1.0, green: 0, blue: 0, alpha: rightHLAlpha)
         ctx.fillEllipse(in: CGRect(
             x: rightHL.x - hlRadiusX, y: rightHL.y - hlRadiusY,
             width: hlRadiusX * 2, height: hlRadiusY * 2
@@ -428,11 +472,12 @@ public enum EyebrowReshapeEngine {
 
         // 2. 眉下眼窝微修容阴影 (Green channel)
         ctx.saveGState()
-        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85)
         ctx.setLineWidth(max(2.0, fw * 0.03))
         ctx.setLineCap(.round)
 
         // 左眉下方走廊
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85 * shadowSideWeight(
+            x: leftArch.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX))
         ctx.beginPath()
         ctx.move(to: CGPoint(x: leftHead.x, y: leftHead.y - fh * 0.03))
         ctx.addQuadCurve(
@@ -442,6 +487,8 @@ public enum EyebrowReshapeEngine {
         ctx.strokePath()
 
         // 右眉下方走廊
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85 * shadowSideWeight(
+            x: rightArch.x, centerX: faceMidX, halfWidth: halfFaceWidth, lightX: lightX))
         ctx.beginPath()
         ctx.move(to: CGPoint(x: rightHead.x, y: rightHead.y - fh * 0.03))
         ctx.addQuadCurve(
@@ -469,6 +516,36 @@ public enum EyebrowReshapeEngine {
         ctx.addQuadCurve(to: rightTail, control: rightArch)
         ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    /// 1 on the lit side, 0.30 on the shadow side.
+    private static func litSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = CGFloat(min(1.0, abs(lightX) / 0.6))
+        return 1.0 - 0.70 * (1 - litPosition) * strength
+    }
+
+    /// 1 on the shadow side, 0.45 on the lit side.
+    private static func shadowSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = CGFloat(min(1.0, abs(lightX) / 0.6))
+        return 1.0 - 0.55 * litPosition * strength
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {
