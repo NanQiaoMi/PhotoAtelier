@@ -151,9 +151,10 @@ public enum BokehDepthEngine {
         extent: CGRect
     ) -> (near: Double, far: Double) {
         let width = 4  // 64-byte row alignment for RGBAf rendering
-        let sampleContext = CIContext(options: [
-            .workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false
-        ])
+        // P4-3: shared, unmanaged-colour context. The depth map is scalar data
+        // authored in linear intensity, so any colour management would change
+        // the numbers we are about to read.
+        let sampleContext = PhotoRenderContexts.unmanagedNoColor
         // Render a single 1px row at a CIImage y (y=minY is the image bottom).
         func rowDepth(y: CGFloat) -> Double {
             var bitmap = [Float](repeating: 0, count: width * 4)

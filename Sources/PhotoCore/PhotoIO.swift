@@ -299,7 +299,7 @@ public enum PhotoLoader {
         let longestSide = max(image.extent.width, image.extent.height)
         let scale = min(1, CGFloat(maxDimension) / longestSide)
         let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let context = CIContext(options: [.cacheIntermediates: false])
+        let context = PhotoRenderContexts.defaultNoCache
         guard let result = context.createCGImage(scaled, from: scaled.extent.integral) else {
             throw AtelierError.imageRead("无法渲染缩略图：\(sourceURL.lastPathComponent)")
         }

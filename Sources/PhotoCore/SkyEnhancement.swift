@@ -314,12 +314,9 @@ public enum SkyEnhancementEngine {
                                                y: Double(height) / extent.height))
             .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
         var bitmap = [Float](repeating: 0, count: width * height * 4)
-        let context = CIContext(options: [
-            .workingColorSpace: colorSpace,
-            .outputColorSpace: colorSpace,
-            .workingFormat: CIFormat.RGBAf,
-            .cacheIntermediates: false
-        ])
+        // P4-3: shared context — this runs once per preview/hover on the sky
+        // stage, and a per-call CIContext costs milliseconds before any pixel work.
+        let context = PhotoRenderContexts.linearRGBAf
         context.render(small, toBitmap: &bitmap, rowBytes: width * 16,
                        bounds: CGRect(x: 0, y: 0, width: width, height: height),
                        format: .RGBAf, colorSpace: colorSpace)
