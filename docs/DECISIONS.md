@@ -59,3 +59,14 @@
   3. 缓存生命周期由 AppModel 按照片持有，`cacheKey`（路径 + 镜头设置 + 修改时间 + 文件大小）变化时清空；导出与批量不传缓存，始终重新检测。
   4. 风格架使用独立 utility 串行队列；预览结束后 0.6s 空闲才请求缩图，且只有风格架展开或风格库打开时才请求。新请求保留旧缩图直到替换图到达；`baseToken` 只在参考图像素变化时推进。
 - **影响**：拖动人像/妆容/表情等检测之后的滑杆时，重复帧只复用首次检测；只有影调、几何、液化、调色工具、镜头效果或修复画笔等检测输入变化时才重新检测。风格缩图不再抢占预览队列，也不再在拖动过程中反复取消/重排。参考图、缓存与 LUT 语义上下文均为 ephemeral，不进入配方/清单 JSON；导出像素路径不变。
+
+---
+
+## ADR-010：测量类 `CIContext` 统一为进程内共享，并用计数器证明「没有按调用新建」
+
+- **背景**：P4-3 审计发现三处「每次调用新建 `CIContext`」——`SkyEnhancementEngine.measureSkyFraction`（每帧预览测量天空占比）、`BokehDepthEngine.sampleDepthRadii`（景深起点/终点采样）、`PhotoIO.thumbnail` 的回退渲染。单次创建在本机实测中位 **0.91–1.05ms**，打开天空/景深/人像多模块时会在每帧重复支付。
+- **决策**（`Sources/PhotoCore/SharedRenderContexts.swift`）：
+  1. 提供三个具名共享上下文：`linearRGBAf`（extended linear sRGB 工作/输出 + RGBAf，用于亮度/色彩测量）、`unmanagedNoColor`（两处空间为 `NSNull`，用于读取深度图这类标量）、`defaultNoCache`（默认空间 + 关闭中间缓存，用于一次性小渲染）；
+  2. 上述三处调用点改为引用共享上下文，**不改变任何测量公式或阈值**；
+  3. 每次经本文件创建上下文都累加 `sharedContextCreationCount`，探针用它断言「调用 100 次，创建计数不变」。
+- **影响**（本机 Intel / debug 对象）：天空占比测量「共享 vs 每次新建」同机 A/B 为 **4.03ms vs 6.26ms/次**（约 −36%），测量值完全一致。**未验证**：Apple Silicon 与 release 构建上的绝对收益；`FacialLightResponse`、`PersonMatting` 等模块原本就有各自的私有静态上下文，本轮未合并（它们的创建次数已经是常数）。
