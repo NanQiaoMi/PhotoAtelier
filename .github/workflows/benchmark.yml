@@ -1,0 +1,82 @@
+name: Benchmark
+
+# P4-5 phase 1: record-only. This workflow never gates a pull request; it is
+# dispatched manually while the release baseline stabilises (the plan requires
+# three consecutive stable runs before any threshold is introduced).
+#
+# Promotion path (deliberately not enabled here):
+#   1. Three consecutive runs on the same runner class agree within the noise
+#      budget documented in docs/p4-5-performance-baseline.md.
+#   2. Add `pull_request` with a label filter, compare against the stored
+#      baseline, and emit a warning annotation first.
+#   3. Only after the warning proves stable, make the check blocking.
+on:
+  # Path-filtered record-only run: it exercises this workflow whenever the
+  # benchmark entry points change, without becoming a required check. The
+  # required `macOS Build & Test` check is unchanged.
+  pull_request:
+    paths:
+      - .github/workflows/benchmark.yml
+      - Scripts/benchmark.swift
+      - Scripts/run_benchmark.sh
+      - Makefile
+  workflow_dispatch:
+    inputs:
+      config:
+        description: SwiftPM configuration
+        type: choice
+        options: [release, debug]
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: Headless benchmark (record-only)
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Rosetta is available
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      - name: Print runner environment
+        run: |
+          arch -x86_64 uname -m
+          sw_vers
+          swift --version
+
+      - name: Cache Lensfun dependency
+        uses: actions/cache@v4
+        with:
+          path: .dependencies/lensfun
+          key: lensfun-${{ runner.os }}-x86_64-${{ hashFiles('Scripts/prepare_lensfun.py') }}
+
+      - name: Prepare and verify Lensfun dependency
+        run: arch -x86_64 /usr/bin/python3 Scripts/prepare_lensfun.py
+
+      - name: Run benchmark
+        run: |
+          arch -x86_64 bash Scripts/run_benchmark.sh \
+            "${{ inputs.config }}" \
+            artifacts/benchmark/benchmark.json \
+            artifacts/benchmark/work
+
+      - name: Upload benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.run_id }}
+          path: artifacts/benchmark/
+          retention-days: 30
