@@ -3498,14 +3498,19 @@ public struct BatchSummary: Codable {
     public var skipped: Int
     public var cancelled: Bool
     public var manifestURL: URL?
+    /// Worker window the batch actually ran with after the P4-4 pixel-budget
+    /// policy. Reported so a run can be explained without re-deriving it.
+    public var effectiveConcurrency: Int
     public init(succeeded: Int = 0, failed: Int = 0, cancelled: Bool = false,
-                manifestURL: URL? = nil, skipped: Int = 0) {
+                manifestURL: URL? = nil, skipped: Int = 0,
+                effectiveConcurrency: Int = ParallelBatch.defaultConcurrency) {
         self.succeeded = succeeded; self.failed = failed; self.cancelled = cancelled
         self.manifestURL = manifestURL; self.skipped = skipped
+        self.effectiveConcurrency = effectiveConcurrency
     }
 
     private enum CodingKeys: String, CodingKey {
-        case succeeded, failed, skipped, cancelled, manifestURL
+        case succeeded, failed, skipped, cancelled, manifestURL, effectiveConcurrency
     }
 
     public init(from decoder: Decoder) throws {
@@ -3516,6 +3521,10 @@ public struct BatchSummary: Codable {
         manifestURL = try container.decodeIfPresent(URL.self, forKey: .manifestURL)
         // Older summaries did not have skip counts; decode them as zero.
         skipped = try container.decodeIfPresent(Int.self, forKey: .skipped) ?? 0
+        // Older summaries also predate the adaptive window; their fixed default
+        // was 4, which is exactly what this fallback records.
+        effectiveConcurrency = try container.decodeIfPresent(Int.self, forKey: .effectiveConcurrency)
+            ?? ParallelBatch.defaultConcurrency
     }
 }
 
