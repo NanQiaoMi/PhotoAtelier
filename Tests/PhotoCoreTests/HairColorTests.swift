@@ -202,8 +202,8 @@ final class HairColorTests: XCTestCase {
         recipe.version = 25
         XCTAssertNoThrow(try recipe.validateVersion())
 
-        // Future version (e.g. 34) should fail
-        recipe.version = 34
+        // Future version (e.g. 35) should fail
+        recipe.version = 35
         XCTAssertThrowsError(try recipe.validateVersion())
     }
 

@@ -70,8 +70,8 @@ final class PetEnhancementTests: XCTestCase {
         recipe.version = 18
         try recipe.validateVersion()
 
-        // Unsupported future version 34 must fail
-        recipe.version = 34
+        // Unsupported future version 35 must fail
+        recipe.version = 35
         XCTAssertThrowsError(try recipe.validateVersion())
 
         // Required recipe version calculation
