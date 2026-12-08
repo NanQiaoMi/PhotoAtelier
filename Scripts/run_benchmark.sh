@@ -40,26 +40,12 @@ fi
 swift build -c "$CONFIG" -j 2
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
-# SwiftPM moved Swift module files into a `Modules/` directory (Swift 5.9+,
-# still true for the Swift 6.1 toolchain used by CI). Older toolchains wrote
-# `PhotoCore.swiftmodule` directly into the bin path, so keep that as a
-# fallback instead of hard-coding one layout.
-MODULE_DIR="$BIN/Modules"
-if [[ ! -e "$MODULE_DIR/PhotoCore.swiftmodule" ]]; then
-    MODULE_DIR="$BIN"
-fi
-
 if ! compgen -G "$BIN/PhotoCore.build/*.o" > /dev/null; then
     echo "run_benchmark: no PhotoCore object files in $BIN/PhotoCore.build" >&2
     exit 2
 fi
 if [[ ! -f "$BIN/CLensfunBridge.build/CLensfunBridge.c.o" ]]; then
     echo "run_benchmark: missing $BIN/CLensfunBridge.build/CLensfunBridge.c.o" >&2
-    exit 2
-fi
-if [[ ! -e "$MODULE_DIR/PhotoCore.swiftmodule" ]]; then
-    echo "run_benchmark: PhotoCore.swiftmodule not found (looked in $BIN/Modules and $BIN)" >&2
-    find "$BIN" -maxdepth 3 -name 'PhotoCore.swiftmodule*' -print >&2 || true
     exit 2
 fi
 
@@ -69,20 +55,40 @@ BENCH_BIN="$(dirname "$OUTPUT")/benchmark"
 # Prove the module search path actually resolves PhotoCore's public API before
 # compiling the 1.5k-line benchmark. A stale or empty module on the search path
 # otherwise shows up as dozens of misleading "cannot find type" errors.
-cat > "$WORK/photo_core_probe.swift" <<'EOF'
+PROBE="$WORK/photo_core_probe.swift"
+PROBE_LOG="$WORK/photo_core_probe.log"
+cat > "$PROBE" <<'EOF'
 import PhotoCore
 let probe: AdjustmentSettings.Type = AdjustmentSettings.self
 _ = probe
 EOF
-if ! swiftc -typecheck -Rmodule-loading \
-        -I "$MODULE_DIR" -I "$BIN/CLensfunBridge.build" \
-        "$WORK/photo_core_probe.swift"; then
-    echo "run_benchmark: PhotoCore module at $MODULE_DIR does not expose its public API" >&2
+
+# SwiftPM 6 moved Swift module files into `Modules/`; older toolchains wrote
+# them directly into the bin path. Try both (plus anything else the layout
+# turns up) and keep the first candidate that actually exposes PhotoCore.
+MODULE_DIR=""
+while IFS= read -r candidate; do
+    if swiftc -typecheck -Rmodule-loading \
+            -I "$candidate" -I "$BIN/CLensfunBridge.build" \
+            "$PROBE" 2> "$PROBE_LOG"; then
+        MODULE_DIR="$candidate"
+        break
+    fi
+    echo "run_benchmark: module candidate $candidate does not expose PhotoCore:" >&2
+    sed 's/^/  /' "$PROBE_LOG" >&2
+done < <({
+    printf '%s\n' "$BIN/Modules" "$BIN"
+    find "$BIN" -maxdepth 3 -name 'PhotoCore.swiftmodule' -exec dirname {} \; 2>/dev/null
+} | awk 'length && !seen[$0]++')
+
+if [[ -z "$MODULE_DIR" ]]; then
+    echo "run_benchmark: no PhotoCore module exposes its public API under $BIN" >&2
     ls -la "$BIN" >&2 || true
     ls -la "$BIN/Modules" >&2 || true
     find "$BIN" -maxdepth 3 -name 'PhotoCore.swiftmodule*' -print >&2 || true
     exit 2
 fi
+echo "run_benchmark: using PhotoCore module from $MODULE_DIR"
 
 swiftc -O \
     -I "$MODULE_DIR" -I "$BIN/CLensfunBridge.build" \
