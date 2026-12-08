@@ -92,6 +92,19 @@ final class AppModel: ObservableObject {
     // P1-C culling session state: ratings/rejections/quality reports live on
     // `PhotoItem` and are deliberately never written to recipes or disk.
     @Published var cullFilter: PhotoCullFilter = .all
+    // G-03 资料库展示状态仅属于当前会话；色标与旗标按 `PhotoItem.id` 保存，
+    // 不写入配方、本地索引或磁盘。
+    @Published var sortDimension: PhotoSortDimension = .filePath
+    @Published var sortAscending = true
+    @Published var libraryLayout: PhotoLibraryLayout = .list
+    @Published var gridColumnCount: Int = 3 {
+        didSet {
+            let clamped = min(6, max(2, gridColumnCount))
+            if clamped != gridColumnCount { gridColumnCount = clamped }
+        }
+    }
+    @Published var photoColorLabels: [String: PhotoColorLabel] = [:]
+    @Published var photoFlags: Set<String> = []
     @Published var exportSelectionOptions = ExportSelectionOptions()
     @Published var autoCullBusy = false
     @Published var autoCullProgress: Double = 0
@@ -335,8 +348,36 @@ final class AppModel: ObservableObject {
 
     var selectedPhoto: PhotoItem? { photos.first { $0.id == selectedID } }
 
-    /// Photos visible in the sidebar under the current session culling filter.
-    var visiblePhotos: [PhotoItem] { PhotoSelection.filtered(photos, filter: cullFilter) }
+    /// 当前筛选下可见的照片，再按六维会话排序输出。
+    /// 排序只生成新数组，绝不修改 `photos` 或选中集合。
+    var visiblePhotos: [PhotoItem] {
+        let filtered = PhotoSelection.filtered(photos, filter: cullFilter)
+        return PhotoLibrarySorter.sorted(filtered,
+                                         by: sortDimension,
+                                         ascending: sortAscending,
+                                         colorLabel: { self.photoColorLabels[$0] ?? .none },
+                                         isFlagged: { self.photoFlags.contains($0) })
+    }
+
+    /// 当前操作目标是否全部带旗标；供工具栏按钮显示状态。
+    var selectedPhotosAreFlagged: Bool {
+        let targets = cullingTargets
+        return !targets.isEmpty && targets.allSatisfy(photoFlags.contains)
+    }
+
+    /// 当前操作目标共用的色标；混合选中与空选中都显示为“无”。
+    var selectedPhotosColorLabel: PhotoColorLabel {
+        let targets = cullingTargets
+        guard !targets.isEmpty else { return .none }
+        let labels = Set(targets.map { photoColorLabels[$0] ?? .none })
+        return labels.count == 1 ? (labels.first ?? .none) : .none
+    }
+
+    private var cullingTargets: [String] {
+        let targets = selectedIDs.isEmpty ? (selectedID.map { [$0] } ?? []) : Array(selectedIDs)
+        let existing = Set(photos.map(\.id))
+        return targets.filter(existing.contains)
+    }
     var selectedOption: LUTOption? { lutOptions.first { $0.id == selectedLUT } }
     var activeMaskIndex: Int? { adjustments.masks.firstIndex { $0.id == selectedMask } }
     var maskInteractionActive: Bool { drawingMask || maskEditMode || pickingMaskColor }
@@ -508,6 +549,8 @@ final class AppModel: ObservableObject {
         autoCullBusy = false
         autoCullProgress = 0
         cullFilter = .all
+        photoColorLabels = [:]
+        photoFlags = []
         stopDeliveryServer()
     }
 
@@ -1438,6 +1481,15 @@ final class AppModel: ObservableObject {
         photos[index].rating = PhotoSelection.clampedRating(rating)
     }
 
+    /// 单项评级入口，供列表行与网格卡片的上下文菜单复用。
+    func ratePhoto(_ rating: Int, for photoID: String) {
+        guard photos.contains(where: { $0.id == photoID }) else { return }
+        let clamped = PhotoSelection.clampedRating(rating)
+        setRating(clamped, for: photoID)
+        saveCatalogDebounced()
+        status = clamped == 0 ? "已清除该照片的星级。" : "已为该照片评 \(clamped) 星。"
+    }
+
     func rateSelectedPhoto(_ rating: Int) {
         let targets = selectedIDs.isEmpty ? (selectedID.map { [$0] } ?? []) : Array(selectedIDs)
         guard !targets.isEmpty else { return }
@@ -1470,6 +1522,78 @@ final class AppModel: ObservableObject {
         status = targets.count > 1
             ? (newState ? "已将选中的 \(targets.count) 张照片标记为废片。" : "已取消选中照片的废片标记。")
             : (newState ? "已标记为废片；导出时可勾选「跳过废片」。" : "已取消废片标记。")
+    }
+
+    /// 单项废片切换；上下文菜单操作不改变当前选中集合。
+    func toggleRejection(for photoID: String) {
+        guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
+        photos[index].isRejected.toggle()
+        saveCatalogDebounced()
+        status = photos[index].isRejected
+            ? "已标记为废片；导出时可勾选「跳过废片」。"
+            : "已取消废片标记。"
+    }
+
+    /// G-03：色标仅存在于会话内存，按 `PhotoItem.id` 保存。
+    func setPhotoColorLabel(_ label: PhotoColorLabel, for photoID: String) {
+        guard photos.contains(where: { $0.id == photoID }) else { return }
+        applyColorLabel(label, to: [photoID])
+        status = label == .none
+            ? "已清除该照片的色标。"
+            : "已为该照片设置色标「\(label.title)」。"
+    }
+
+    func setColorLabelForSelection(_ label: PhotoColorLabel) {
+        let targets = cullingTargets
+        guard !targets.isEmpty else { return }
+        applyColorLabel(label, to: targets)
+        if targets.count > 1 {
+            status = label == .none
+                ? "已清除选中的 \(targets.count) 张照片色标。"
+                : "已为选中的 \(targets.count) 张照片设置色标「\(label.title)」。"
+        } else {
+            status = label == .none
+                ? "已清除当前照片的色标。"
+                : "已为当前照片设置色标「\(label.title)」。"
+        }
+    }
+
+    private func applyColorLabel(_ label: PhotoColorLabel, to photoIDs: [String]) {
+        for id in photoIDs {
+            if label == .none {
+                photoColorLabels.removeValue(forKey: id)
+            } else {
+                photoColorLabels[id] = label
+            }
+        }
+    }
+
+    /// G-03：旗标仅存在于会话内存，按 `PhotoItem.id` 保存。
+    func togglePhotoFlag(for photoID: String) {
+        guard photos.contains(where: { $0.id == photoID }) else { return }
+        if photoFlags.contains(photoID) {
+            photoFlags.remove(photoID)
+            status = "已取消该照片的旗标。"
+        } else {
+            photoFlags.insert(photoID)
+            status = "已为该照片添加旗标。"
+        }
+    }
+
+    func toggleSelectedPhotoFlags() {
+        let targets = cullingTargets
+        guard !targets.isEmpty else { return }
+        if targets.allSatisfy(photoFlags.contains) {
+            photoFlags.subtract(targets)
+            status = targets.count > 1
+                ? "已取消选中的 \(targets.count) 张照片旗标。"
+                : "已取消当前照片的旗标。"
+        } else {
+            photoFlags.formUnion(targets)
+            status = targets.count > 1
+                ? "已为选中的 \(targets.count) 张照片添加旗标。"
+                : "已为当前照片添加旗标。"
+        }
     }
 
     /// Runs the heuristic culling analysis in the background. Results are applied

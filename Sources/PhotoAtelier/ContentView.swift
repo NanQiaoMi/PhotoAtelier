@@ -303,13 +303,31 @@ struct ContentView: View {
 
     private var library: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 5) {
                 sectionLabel("照片资料库")
-                Spacer()
+                Spacer(minLength: 4)
+                ForEach(PhotoLibraryLayout.allCases) { layout in
+                    Button {
+                        model.libraryLayout = layout
+                    } label: {
+                        Image(systemName: layout == .list ? "list.bullet" : "square.grid.2x2")
+                            .font(.system(size: 10, weight: .medium))
+                            .frame(width: 20, height: 18)
+                            .foregroundColor(model.libraryLayout == layout
+                                             ? AtelierPalette.accent : AtelierPalette.muted)
+                            .background(RoundedRectangle(cornerRadius: 4)
+                                .fill(model.libraryLayout == layout
+                                      ? AtelierPalette.accent.opacity(0.14) : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .help("切换到\(layout.title)视图")
+                    .accessibilityLabel("\(layout.title)视图")
+                }
                 Text(String(format: "%02d", model.photos.count)).font(.system(size: 11, design: .monospaced))
                     .foregroundColor(AtelierPalette.muted)
             }.padding(.horizontal, 18).padding(.top, 23)
             cullingControls
+            librarySortControls
             if let root = model.inputRoot {
                 HStack(spacing: 6) {
                     Label(root.lastPathComponent, systemImage: "folder.fill")
@@ -360,13 +378,7 @@ struct ContentView: View {
                         .font(.system(size: 10)).buttonStyle(.plain).foregroundColor(AtelierPalette.accent)
                 }.foregroundColor(AtelierPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 5) {
-                        ForEach(Array(model.visiblePhotos.enumerated()), id: \.element.id) { index, item in
-                            photoRow(item, index: index)
-                        }
-                    }.padding(9)
-                }
+                if model.libraryLayout == .list { libraryPhotoList } else { libraryPhotoGrid }
             }
             VStack(alignment: .leading, spacing: 8) {
                 Label("本机处理 · 原片保护", systemImage: "lock.shield")
@@ -375,6 +387,30 @@ struct ContentView: View {
                     .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(5)
             }.padding(17).frame(maxWidth: .infinity, alignment: .leading).background(Color.black.opacity(0.1))
         }.background(AtelierPalette.panel.opacity(0.5))
+    }
+
+    private var libraryPhotoList: some View {
+        let items = model.visiblePhotos
+        return ScrollView {
+            LazyVStack(spacing: 5) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    photoRow(item, index: index)
+                }
+            }.padding(9)
+        }
+    }
+
+    private var libraryPhotoGrid: some View {
+        let items = model.visiblePhotos
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6),
+                            count: model.gridColumnCount)
+        return ScrollView {
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    photoCard(item, index: index)
+                }
+            }.padding(9)
+        }
     }
 
     /// Sidebar culling filter + heuristic auto-cull trigger. Ratings/rejections
@@ -404,6 +440,46 @@ struct ContentView: View {
                 Spacer(minLength: 0)
             }
         }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 2)
+    }
+
+    /// G-03 排序控件：六维排序键、升降序切换与网格列数。
+    /// 修改排序只影响展示顺序，不改变当前选中照片或多选集合。
+    private var librarySortControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Picker("排序", selection: $model.sortDimension) {
+                    ForEach(PhotoSortDimension.allCases) { dimension in
+                        Text(dimension.title).tag(dimension)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help("按当前维度排序资料库（会话状态，不写入配方）")
+
+                Button {
+                    model.sortAscending.toggle()
+                } label: {
+                    Image(systemName: model.sortAscending ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 22, height: 18)
+                        .foregroundColor(AtelierPalette.accent)
+                        .background(RoundedRectangle(cornerRadius: 4)
+                            .fill(AtelierPalette.accent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help(model.sortAscending ? "当前升序，点击切换为降序" : "当前降序，点击切换为升序")
+            }
+            if model.libraryLayout == .grid {
+                Stepper(value: $model.gridColumnCount, in: 2...6) {
+                    Text("网格 \(model.gridColumnCount) 列")
+                        .font(.system(size: 9))
+                        .foregroundColor(AtelierPalette.muted)
+                }
+                .controlSize(.small)
+            }
+        }.padding(.horizontal, 18).padding(.top, 7)
     }
 
     /// Preview-toolbar rating controls (keyboard shortcuts Option+1–5 / Option+X,
@@ -460,6 +536,43 @@ struct ContentView: View {
                 .keyboardShortcut("x", modifiers: [.option])
                 .disabled(model.selectedPhoto == nil && model.selectedIDs.isEmpty)
                 .help("切换废片标记（快捷键 Option+X；持久化至本地索引，导出可跳过废片）")
+            Button {
+                model.toggleSelectedPhotoFlags()
+            } label: {
+                Image(systemName: model.selectedPhotosAreFlagged ? "flag.fill" : "flag")
+                    .font(.system(size: 9))
+                    .foregroundColor(model.selectedPhotosAreFlagged
+                                     ? .orange.opacity(0.9) : AtelierPalette.muted)
+            }.buttonStyle(.plain)
+                .disabled(model.selectedPhoto == nil && model.selectedIDs.isEmpty)
+                .help("切换旗标（会话状态，不写入配方或磁盘）")
+            Menu {
+                Button("清除色标") {
+                    model.setColorLabelForSelection(.none)
+                }
+                Divider()
+                ForEach(PhotoColorLabel.allCases.filter { $0 != .none }) { label in
+                    Button(colorLabelMenuTitle(label,
+                                               current: model.selectedPhotosColorLabel)) {
+                        model.setColorLabelForSelection(label)
+                    }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Circle()
+                        .fill(model.selectedPhotosColorLabel == .none
+                              ? AtelierPalette.muted.opacity(0.45)
+                              : Self.colorLabelColor(model.selectedPhotosColorLabel))
+                        .frame(width: 5, height: 5)
+                    Image(systemName: "tag")
+                        .font(.system(size: 9))
+                }
+                .foregroundColor(AtelierPalette.muted)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(model.selectedPhoto == nil && model.selectedIDs.isEmpty)
+            .help("设置会话色标（不写入配方或磁盘）")
         }
     }
 
@@ -489,6 +602,18 @@ struct ContentView: View {
                     HStack(spacing: 5) {
                         Text(item.url.deletingPathExtension().lastPathComponent)
                             .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        if let label = model.photoColorLabels[item.id], label != .none {
+                            Circle()
+                                .fill(Self.colorLabelColor(label))
+                                .frame(width: 6, height: 6)
+                                .help("色标：\(label.title)")
+                        }
+                        if model.photoFlags.contains(item.id) {
+                            Image(systemName: "flag.fill")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundColor(.orange.opacity(0.95))
+                                .help("已添加旗标")
+                        }
                         if item.isRejected {
                             Text("废片")
                                 .font(.system(size: 8, weight: .bold))
@@ -552,6 +677,8 @@ struct ContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
         }.buttonStyle(.plain).onAppear { model.loadThumbnail(item) }
         .contextMenu {
+            cullingContextMenu(item)
+            Divider()
             Button("新建虚拟副本 (⌘N)") {
                 model.createVirtualCopy(for: item.id)
             }
@@ -596,6 +723,142 @@ struct ContentView: View {
                     model.showSelectiveSyncSheet = true
                 }
             }
+        }
+    }
+
+    /// G-03 网格卡片：缩略图继续走 `model.loadThumbnail(item)`，
+    /// 卡片只展示会话徽标，不触碰配方数据。
+    private func photoCard(_ item: PhotoItem, index: Int) -> some View {
+        let isPrimary = model.selectedID == item.id
+        let isSelected = model.selectedIDs.contains(item.id) || isPrimary
+        let colorLabel = model.photoColorLabels[item.id] ?? .none
+        let isFlagged = model.photoFlags.contains(item.id)
+        let name = item.url.deletingPathExtension().lastPathComponent
+        return Button {
+            if NSEvent.modifierFlags.contains(.command) {
+                model.togglePhotoSelection(item)
+            } else {
+                model.selectPhoto(item)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.black.opacity(0.32))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image = model.thumbnails[item.id] {
+                            Image(nsImage: image).resizable().scaledToFill()
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.system(size: 16, weight: .ultraLight))
+                                .foregroundColor(AtelierPalette.muted)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 3) {
+                            if isFlagged {
+                                Image(systemName: "flag.fill")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundColor(.orange.opacity(0.95))
+                            }
+                            if item.isRejected {
+                                Text("废")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundColor(.red.opacity(0.95))
+                                    .padding(.horizontal, 2)
+                                    .background(Color.red.opacity(0.2))
+                                    .clipShape(Capsule())
+                            }
+                        }.padding(3)
+                    }
+                    .overlay {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(AtelierPalette.accent,
+                                              lineWidth: isPrimary ? 2 : 1.2)
+                        }
+                    }
+                Text(name)
+                    .font(.system(size: 9, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundColor(.white.opacity(0.88))
+                HStack(spacing: 3) {
+                    Text(item.rating > 0 ? "★\(item.rating)" : "☆")
+                        .font(.system(size: 8, design: .monospaced))
+                        .foregroundColor(item.rating > 0
+                                         ? .yellow.opacity(0.9) : AtelierPalette.muted.opacity(0.5))
+                    Spacer(minLength: 0)
+                    if colorLabel != .none {
+                        Circle()
+                            .fill(Self.colorLabelColor(colorLabel))
+                            .frame(width: 6, height: 6)
+                    }
+                    if isFlagged {
+                        Image(systemName: "flag.fill")
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundColor(.orange.opacity(0.95))
+                    }
+                }
+            }
+            .padding(5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? AtelierPalette.raised : Color.black.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onAppear { model.loadThumbnail(item) }
+        .contextMenu { cullingContextMenu(item) }
+        .help(item.relativePath)
+        .accessibilityLabel("第 \(index + 1) 张，\(name)")
+    }
+
+    /// 列表行与网格卡片共用的 G-03 挑图属性菜单。
+    @ViewBuilder
+    private func cullingContextMenu(_ item: PhotoItem) -> some View {
+        Menu("色标") {
+            ForEach(PhotoColorLabel.allCases) { label in
+                Button(colorLabelMenuTitle(label,
+                                           current: model.photoColorLabels[item.id] ?? .none)) {
+                    model.setPhotoColorLabel(label, for: item.id)
+                }
+            }
+        }
+        Button(model.photoFlags.contains(item.id) ? "取消旗标" : "添加旗标") {
+            model.togglePhotoFlag(for: item.id)
+        }
+        Menu("评级") {
+            Button("清除星级") {
+                model.ratePhoto(0, for: item.id)
+            }
+            Divider()
+            ForEach(1...5, id: \.self) { star in
+                Button((item.rating == star ? "✓ " : "") + "\(star) 星") {
+                    model.ratePhoto(star, for: item.id)
+                }
+            }
+        }
+        Button(item.isRejected ? "取消废片标记" : "标记为废片") {
+            model.toggleRejection(for: item.id)
+        }
+    }
+
+    private func colorLabelMenuTitle(_ label: PhotoColorLabel,
+                                     current: PhotoColorLabel) -> String {
+        let check = label == current ? "✓ " : ""
+        return label == .none ? check + "清除色标" : check + "● " + label.title
+    }
+
+    private static func colorLabelColor(_ label: PhotoColorLabel) -> Color {
+        switch label {
+        case .none: return AtelierPalette.muted
+        case .red: return .red
+        case .orange: return .orange
+        case .yellow: return .yellow
+        case .green: return .green
+        case .blue: return .blue
+        case .purple: return .purple
+        case .gray: return .gray
         }
     }
 

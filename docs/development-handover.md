@@ -1,6 +1,6 @@
 # 光屿 · Photo Atelier 开发交接文档
 
-**日期**：2026-11-23（本轮更新；上轮 2026-11-11 / 2026-11-05）
+**日期**：2026-12-08（本轮更新；上轮 2026-11-23 / 2026-11-11）
 **仓库**：`NanQiaoMi/PhotoAtelier`（GitHub 私有仓库，主分支 `main`）
 **适用对象**：后续接手的开发者 / AI Agent
 **目的**：记录各里程碑（P0→P3、R1–R7、CI 基建）做过的操作、修改、验证方式与坑，保证后续开发能独立复现与继续。
@@ -9,7 +9,7 @@
 
 ## 1. 仓库与分支现状
 
-- **当前主分支基线**：`main` 与 `origin/main` 已同步至 `5bcd5d4`（2026-11-23）。
+- **当前分支基线**：`feat/m3-grade-tools-library-presets` 基于 `origin/main` @ `40af295`（R10-1 FaceLocalFrame）；本 PR 含 M3 G-01/G-03/G-07。
 - **已合入 `main` 的主要 PR**：
   - **PR #1**：`P0→P3 全量功能集成`（调色精修管线、P2-A…P2-Z 共 26 批、人像 UX 重构、创意效果、13 款相机厂商风格 LUT）。
   - **PR #2**：`P3-D` P2 全模块真实照片审美回归矩阵。
@@ -136,7 +136,7 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 | P1-B | 证件照/换背景（人物抠图/背景/阴影/尺寸/裁剪/打印排版）；修复画笔/仿制图章；本地客户交付页（静态 HTML 相册 + 接触表 PDF，离线/无外链/隐私剥离） | `bc69b59`、`6790241`、`ab098e8`、`a2361c7`、`152c9d1` |
 | P1-C | AI 挑图/选片（质量分析/自动挑图/评级/废片/筛选/导出跳过）；妆容（唇/眉/腮红/眼影）；性能（有界并行批处理/预览取消/分析降采样） | `75c65d9`、`1ddf0cf`、`73ea89e`、`8dc9d01`、`fb22674` |
 
-### 4.2 处理管线顺序（v33 最终口径）
+### 4.2 处理管线顺序（v34 口径）
 
 ```
 基础影调（曝光/WB/五区 EV/对比/饱和/高光/阴影）
@@ -159,7 +159,8 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 ```
 
 - 顺序约束写在 `PhotoEngine.process` 注释与各批 release notes 中；改动顺序会破坏旧配方像素路径，必须同步回归测试。人像 P2 模块的完整先后以其在 `PhotoEngine.process` 内的实际串接为准，此处为概览。
-- v1–v33 旧路径保持像素兼容；新非中性字段需要对应版本门禁（v10–v33；创意效果由 v8 组门禁覆盖），保存时自动升级；旧配方缺字段走旧路径。
+- **v34 调色补齐**：现有 `colorTools`（曲线/HSL/分级）之后、`lensEffects` 之前新增 `levels → selectiveColor → calibration`；中性或缺失 `gradeTools` 直接跳过，保持 v1–v33 旧路径逐位兼容。
+- v1–v34 旧路径保持像素兼容；新非中性字段需要对应版本门禁（v10–v34；创意效果由 v8 组门禁覆盖），保存时自动升级；旧配方缺字段走旧路径。
 
 ### 4.3 配方版本
 
@@ -189,6 +190,14 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 | v31 | 智能太阳穴/颧骨与面部外轮廓流畅度微雕（`facialContour`） |
 | v32 | 智能眉形微雕、根根分明野生眉毛流感与双眉对称性矫正（`eyebrowReshape`） |
 | v33 | 智能全脸骨相立体光影重塑、面部折叠度与 T区/C区/下巴高光阴影精雕（`facialBoneContour`） |
+| v34 | 色阶、9 色带可选颜色与三原色校准（`gradeTools`） |
+
+### 4.4 M3 并行交付（2026-12-08）
+
+- **G-01 色阶 / 可选颜色 / 三原色校准**：`Sources/PhotoCore/GradeTools.swift`、`Models.swift`（v34 门禁）、`PhotoEngine.swift`（管线/报告/requiredVersion）、`ColorToolsPanel.swift` + `GradeToolsSupport.swift`（UI）、`GradeToolsTests.swift`（15 项）。中性组折叠为 `nil`，非中性才要求 v34。
+- **G-03 网格 / 六维排序 / 色标旗标**：`PhotoLibrarySort.swift`（纯排序与色标类型）、`AppModel.swift`（会话态）、`ContentView.swift`（列表/网格、排序控件、色标/旗标菜单）、`PhotoLibrarySortTests.swift`（8 项）。全部会话态，不写配方/索引/磁盘。
+- **G-07 肤质预设**：`SkinTexturePresets.swift`（核心插值/反查）、`SkinTexturePresetSupport.swift` + `PortraitRetouchPanel.swift`（UI）、`SkinTexturePresetTests.swift`（13 项）。只写已有五个滑杆字段，不改配方版本。
+- **验证边界**：本机只有 CommandLineTools，已通过 PhotoCore 全量 `swiftc -typecheck`、PhotoAtelier 全量 `swiftc -typecheck`、`git diff --check`；临时行为探针 `PROBE_M3` 20/20 PASS（色阶端点/顺序、可选颜色方向与中性保护、校准方向、v33/v34 门禁、排序、肤质预设）；G-02 色彩统一探针在独立分支 7/7 PASS（本 PR 未包含该脚本）。**未执行 `swift test`**，877 项全量与 GUI 冒烟交远端 CI/完整 Xcode。
 
 > **P3 批次未新增配方版本**：P3-A/B/C（人像 UX 分类页签/模块旁路/总控倍率/风格架缩图）与创意效果扩展（halation/mist/fade/bleachBypass）均不改配方字段结构——新效果字段落在既有 `CreativeEffectsSettings` 组内，由既有 v8 门禁经 `isNeutral` 汇总守卫覆盖；旁路与倍率是预览会话状态，不写配方。
 
@@ -358,7 +367,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 
 ### 9.2 P1 / P2 / P3 里程碑达成状态
 
-> **状态**：🎉 **P1 全周期 100% 达成**（P0 ~ P1-I）、**P2-A…P2-Z 全部 26 批**（配方版本 v33）、**P3-A/B/C/D/E**、**人像自然度 R1–R7** 及 **GitHub Actions macOS CI** 均已合入 `main`；当前最新全量测试基线为 **817/817 全绿**（PR #7 远端 CI `macos-15` + Rosetta 实测 343.0s）。
+> **状态**：🎉 **P1 全周期 100% 达成**（P0 ~ P1-I）、**P2-A…P2-Z 全部 26 批**、**P3-A/B/C/D/E**、**人像自然度 R1–R7** 及 **GitHub Actions macOS CI** 均已合入 `main`；P4-0/P4-1 已合入 `main`，P4-2/P4-3/P4-4 与 G-02 首片在独立分支待合并。本 PR 新增 M3 G-01（配方 v34）、G-03、G-07，本地测试基线为 **877** 项，**待远端 CI 全量执行确认**（新增项本机无 XCTest）。
 
 ### 9.3 P2/P3 阶段进展与规划
 

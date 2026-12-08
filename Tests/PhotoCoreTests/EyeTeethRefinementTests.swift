@@ -463,9 +463,9 @@ final class EyeTeethRefinementTests: XCTestCase {
         recipe.version = 21
         XCTAssertNoThrow(try recipe.validateVersion(), "Recipe version 21 should validate successfully")
 
-        // Future version 34 is rejected
-        recipe.version = 34
-        XCTAssertThrowsError(try recipe.validateVersion(), "Version > 33 should be rejected")
+        // Future version 35 is rejected
+        recipe.version = 35
+        XCTAssertThrowsError(try recipe.validateVersion(), "Version > 34 should be rejected")
     }
 
     func testSelectiveSyncEyeTeeth() {

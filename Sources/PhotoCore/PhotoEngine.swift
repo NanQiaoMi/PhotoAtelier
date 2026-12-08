@@ -296,6 +296,7 @@ public final class PhotoEngine {
         if let effects = settings.creativeEffects { try CreativeEffectsEngine.validate(effects) }
         if let adaptation = settings.adaptiveLUT { try LUTAdaptationEngine.validate(adaptation) }
         if let colorTools = settings.colorTools { try colorTools.validate() }
+        if let gradeTools = settings.gradeTools { try gradeTools.validate() }
         if let lensEffects = settings.lensEffects { try LensEffectsEngine.validate(lensEffects) }
         if let liquify = settings.liquify { try FaceReshapeEngine.validate(liquify) }
         // A neutral certificate field (enabled == false) is explicitly inert: the
@@ -477,9 +478,9 @@ public final class PhotoEngine {
         stageProfiler?.end("liquify")
         try cancellation?.check()
 
-        // v11 color tools: basic tone → curves → HSL → grading → lens effects.
-        // Both stages are pure filters on the working image; a neutral or absent
-        // setting is skipped entirely so the pre-v11 pixel path stays exact.
+        // v11 color tools: basic tone → curves → HSL → grading.
+        // A neutral or absent setting is skipped entirely so the pre-v11 pixel
+        // path stays exact.
         stageProfiler?.begin("colorTools")
         if let colorTools = settings.colorTools, !colorTools.isNeutral {
             working = try ColorToolsEngine.apply(colorTools, to: working,
@@ -491,6 +492,22 @@ public final class PhotoEngine {
             report.colorTools = ColorToolsReport(stages: stages)
         }
         stageProfiler?.end("colorTools")
+        // v34 grade tools run after curves/HSL/grading and before lens effects:
+        // levels → selective color → calibration. Any neutral or absent group
+        // leaves the working CIImage object untouched.
+        stageProfiler?.begin("gradeTools")
+        if let gradeTools = settings.gradeTools, !gradeTools.isNeutral {
+            working = try GradeToolsEngine.apply(gradeTools, to: working,
+                                                 cancellation: cancellation)
+            var stages = report.colorTools?.stages ?? []
+            stages.append(contentsOf: GradeToolsEngine.appliedStageNames(for: gradeTools))
+            let previous = report.colorTools
+            report.colorTools = ColorToolsReport(stages: stages,
+                                                 vignetteAmount: previous?.vignetteAmount ?? 0,
+                                                 chromaticAberration: previous?.chromaticAberration ?? 0,
+                                                 note: previous?.note)
+        }
+        stageProfiler?.end("gradeTools")
         stageProfiler?.begin("lensEffects")
         if let lensEffects = settings.lensEffects, !lensEffects.isNeutral {
             working = try LensEffectsEngine.apply(lensEffects, to: working,
@@ -1613,7 +1630,8 @@ public final class PhotoEngine {
     }
 
     /// Lowest recipe version that can encode `adjustments`/`automatic` without a
-    /// silent downgrade. Version 13 is required when the v13-only make-up field
+    /// silent downgrade. Version 34 is required when the v34 grade tools can take
+    /// effect anywhere; version 13 when the v13-only make-up field
     /// can take effect anywhere; version 12 when a v12-only field
     /// (`certificatePhoto`, `repairBrush`) can take effect anywhere; version 11 when a v11-only
     /// field (color tools, lens effects or liquify) can; version 10 when
@@ -1629,6 +1647,10 @@ public final class PhotoEngine {
         let lensEffects = [adjustments.lensEffects,
                            automatic?.baseline.lensEffects,
                            automatic?.referenceSettings.lensEffects]
+        let gradeToolGroups = [adjustments.gradeTools,
+                               automatic?.baseline.gradeTools,
+                               automatic?.referenceSettings.gradeTools]
+        if gradeToolGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 34 }
         let facialBoneContourGroups = [adjustments.facialBoneContour,
                                        automatic?.baseline.facialBoneContour,
                                        automatic?.referenceSettings.facialBoneContour]
