@@ -42,14 +42,14 @@ final class MultiPhotoColorUnificationTests: XCTestCase {
     func testGreenPhotoIsNeutralisedTowardsReference() {
         let samples = [sample("ref", exposure: 0, warm: 0, green: 0),
                        sample("green", exposure: 0, warm: 0, green: 0.05)]
-        let delta = MultiPhotoColorUnifier.unify(samples: samples).delta(for: "green")
+        let delta = MultiPhotoColorUnifier.unify(samples: samples, referenceID: "ref").delta(for: "green")
         XCTAssertEqual(delta?.tint ?? 0, -0.15, accuracy: 1e-9)
     }
 
     func testCastsAreClampedAndReported() {
         let samples = [sample("ref", exposure: 0, warm: 0, green: 0),
                        sample("extreme", exposure: 0.9, warm: 0.4, green: -0.5)]
-        let delta = MultiPhotoColorUnifier.unify(samples: samples).delta(for: "extreme")
+        let delta = MultiPhotoColorUnifier.unify(samples: samples, referenceID: "ref").delta(for: "extreme")
         XCTAssertEqual(delta?.exposureEV ?? 0, -MultiPhotoColorUnifier.maximumExposureDelta, accuracy: 1e-9)
         XCTAssertEqual(delta?.temperature ?? 0, -MultiPhotoColorUnifier.maximumTemperatureDelta, accuracy: 1e-9)
         XCTAssertEqual(delta?.tint ?? 0, MultiPhotoColorUnifier.maximumTintDelta, accuracy: 1e-9)
@@ -67,7 +67,7 @@ final class MultiPhotoColorUnificationTests: XCTestCase {
 
     func testMissingReferenceReadingsKeepEverythingUnchanged() {
         let samples = [sample("a", exposure: nil, warm: nil, green: nil, neutral: 0),
-                       sample("b", exposure: 0.3, warm: 0.1, green: 0.1)]
+                       sample("b", exposure: 0.3, warm: nil, green: nil)]
         let result = MultiPhotoColorUnifier.unify(samples: samples)
         XCTAssertTrue(result.deltas.allSatisfy { !$0.applied })
         XCTAssertTrue(result.summary.contains("原样保留"))

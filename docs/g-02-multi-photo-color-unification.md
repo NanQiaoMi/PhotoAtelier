@@ -2,7 +2,7 @@
 
 **日期**：2026-12-01
 **对应竞品能力**：像素蛋糕 10.1「多图色彩统一（以当前画布照片为参考统一白平衡与亮度）」与「AI 肤色统一」的本地可验证近似
-**范围**：**只做引擎与证据**。没有 UI 面板、没有批次入口、不改配方结构、不动版本门禁（保持 v33）。
+**范围**：**只做引擎与证据**。没有 UI 面板、没有批次入口、不改配方结构、不动版本门禁（当前 v34）。
 
 ---
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | 输入 | 复用 `PhotoAnalyzer` 已有的中性候选统计：`medianExposureFrom18PercentGrayEV` / `neutralWarmCast` / `neutralGreenCast` / `neutralSampleCount` | 不新造一套测量；中性候选本来就是「排除彩妆、彩衣、天空后的近中性表面」 |
 | 参考 | 显式 `referenceID` 优先；否则取中性候选最多的样本（并列按 id 稳定） | 与竞品「以当前照片为参考」一致，且结果可重现 |
-| 输出 | 每张照片的 `UnifiedColorDelta{exposureEV, temperature, tint, applied, reason, clamped}` | 只给增量：调用方决定是否应用；不写入配方，不破坏 v33 |
+| 输出 | 每张照片的 `UnifiedColorDelta{exposureEV, temperature, tint, applied, reason, clamped}` | 只给增量：调用方决定是否应用；不写入配方，不破坏当前配方版本 |
 | 上限 | EV ±0.35、色温 ±0.25、色调 ±0.20（`AdjustmentSettings` 归一单位） | 超过这个幅度已不是「统一」而是「重新曝光」，应当由用户显式操作 |
 | 跳过 | 中性候选 < 8 张或缺参考读数 → `applied = false` + 中文原因 | 宁可不动，也不要用不可靠读数去改客片 |
 | 换算 | `temperature += -(sample.warmCast - ref.warmCast) × 3.0`；`tint += -(sample.greenCast - ref.greenCast) × 3.0` | 工程默认值，方向由「滑杆正方向为暖」决定；**未做视觉标定**，见 §4 |
@@ -56,3 +56,11 @@
 1. 在 `AppModel` 增加「以当前照片为参考统一本组」的批次入口，走 `BatchProcessor` 的事件流；
 2. 报告进批次清单（`MultiPhotoColorUnification` 已是 `Codable`）；
 3. 用 13 张真实样片跑一遍，记录人眼评审结论，再决定换算系数是否需要按人脸/场景分档。
+
+## 6. 落地范围与后续
+
+- 本分支基于 `origin/main` 40af295 独立落地，只新增引擎、测试、探针与本文件；未改 `Models.swift`、`Recipe` 编解码或 v1–v34 版本门禁。
+- 对照 main 现有 API 后，`PhotoAnalysisMetrics` 的中性候选字段与 `AdjustmentSettings` 的 `exposureEV` / `temperature` / `tint` 均可直接使用，生产代码无需旧 API 适配。
+- 测试夹具修正了两处参考选择歧义（显式指定 `ref`）和一处“缺参考”样本仍可用的矛盾；所有原断言保持不变。
+- 本机仅有 CommandLineTools：已完成 `PhotoCore` 模块编译、测试文件语法解析、无 XCTest 契约复核与探针实跑；全量 XCTest 交由远端 CI。
+- 后续仍按 §5 接入 UI/批次，并用真实客片做视觉标定；本片不宣称交互或人眼一致性已经完成。
