@@ -6,6 +6,10 @@
 # Usage:
 #   Scripts/run_benchmark.sh [release|debug] [OUTPUT_JSON] [WORK_DIR]
 #
+# Set BENCHMARK_BUILD_ONLY=1 to compile and link the benchmark binary but skip
+# executing it. The PR workflow uses this to verify the entry points without
+# running the full 45MP pipeline on a shared runner.
+#
 # Defaults match the benchmark's own defaults so a bare `make bench` produces
 # an artifact under artifacts/ (gitignored). The benchmark is record-only: it
 # prints PASS/FAIL for its own internal consistency checks, and it never fails
@@ -105,6 +109,11 @@ swiftc -O \
 LENSFUN_INSTALL_NAME="$(otool -D "$LENSFUN_LIB" | tail -n 1)"
 if [[ "$LENSFUN_INSTALL_NAME" != "@rpath/liblensfun.0.3.4.dylib" ]]; then
     install_name_tool -change "$LENSFUN_INSTALL_NAME" "@rpath/liblensfun.0.3.4.dylib" "$BENCH_BIN"
+fi
+
+if [[ "${BENCHMARK_BUILD_ONLY:-0}" == "1" ]]; then
+    echo "run_benchmark: build-only; compiled $BENCH_BIN and skipped execution"
+    exit 0
 fi
 
 "$BENCH_BIN" "$OUTPUT" "$WORK"

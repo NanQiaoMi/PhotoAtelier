@@ -9,7 +9,7 @@
 
 | 阶段 | 门禁强度 | 触发方式 | 当前状态 |
 | --- | --- | --- | --- |
-| 1. record-only | 不阻塞 | 手动 `workflow_dispatch` | **已接入** |
+| 1. record-only | 不阻塞 | 手动 `workflow_dispatch`（PR 触发仅编译/链接校验） | **已接入** |
 | 2. warning | 注释告警 | 指定标签的 PR | 未启用 |
 | 3. blocking | 阻塞合并 | 指定标签的 PR | 未启用 |
 
@@ -26,16 +26,32 @@ make bench
 bash Scripts/run_benchmark.sh release artifacts/benchmark/benchmark.json artifacts/benchmark/work
 ```
 
-CI：Actions → **Benchmark** → Run workflow，选择 `release`（默认）或 `debug`。
-产物 `benchmark-<run_id>` 保留 30 天。修改 benchmark 入口文件（workflow 自身、
-`Scripts/benchmark.swift`、`Scripts/run_benchmark.sh`、`Makefile`）的 PR 也会自动
-跑一次 record-only；该检查**不是**必需检查，不阻塞合并。
+CI：Actions → **Benchmark** → Run workflow，选择 `release`（默认）或 `debug`，
+`mode` 选 `full`（默认）或 `build-only`。产物 `benchmark-<run_id>` 保留 30 天。
+修改 benchmark 入口文件（workflow 自身、`Scripts/benchmark.swift`、
+`Scripts/run_benchmark.sh`、`Makefile`）的 PR 会自动跑一次 **build-only**
+（编译并链接 benchmark，不执行管线）；该检查**不是**必需检查，不阻塞合并。
+
+### 2.1 托管 runner 的显存边界
+
+完整管线在 GitHub 托管 `macos-15`（x86_64/Rosetta，Apple Paravirtual GPU）上
+会耗尽显存：run `48123424921`（2026-12-08）在 batch export 阶段持续报
+`kIOGPUCommandBufferCallbackErrorOutOfMemory`，随后进程
+`Segmentation fault: 11`。同一轮里模块解析、`swift build` 与 benchmark 链接均正常。
+
+因此：
+
+- PR 自动检查只做 build-only，验证入口能编译/链接；
+- **full** 运行必须手动 dispatch 到显存足够的 Mac（本地或自托管 runner），
+  不要把 45MP 全管线当作共享 runner 的稳定性门禁；
+- 如果以后要在托管 runner 上跑 full，需要先降低语料上限/并发或改用 CPU
+  渲染，并把口径变化单独记录，不能与本文档的基线混用。
 
 `Scripts/run_benchmark.sh` 会：
 
 1. `swift build -c <config> -j 2`；
 2. 用 SwiftPM 产物对象编译 `Scripts/benchmark.swift`；
-3. 运行 benchmark 并写出 JSON。
+3. 运行 benchmark 并写出 JSON（`BENCHMARK_BUILD_ONLY=1` 时在编译/链接后停止）。
 
 benchmark 自身会对内部一致性（导出文件数、配方往返、像素等价等）返回
 `PASS`/`FAIL`；**它不会因耗时超过某个值而失败**。
@@ -61,9 +77,10 @@ benchmark 自身会对内部一致性（导出文件数、配方往返、像素�
 
 | 日期 | 机器/配置 | 预览 p50 (ms) | 24MP 批量 (ms) | Peak RSS (MB) | run_id |
 | --- | --- | --- | --- | --- | --- |
-| 待首次 CI 运行后填写 | macos-15 / release | — | — | — | — |
+| 待首次手动 full 运行后填写 | 内存足够的 Mac / release | — | — | — | — |
 
-在拿到至少一次 CI release 运行前，本文档不写任何具体数字，也不宣称性能达标。
+在拿到至少一次手动 full + release 运行前，本文档不写任何具体数字，也不宣称性能达标。
+托管 `macos-15` 的 full 运行会因显存不足失败，见 2.1。
 
 ## 5. 与其它 P4 项的关系
 

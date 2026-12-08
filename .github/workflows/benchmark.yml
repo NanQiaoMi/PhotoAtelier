@@ -4,6 +4,11 @@ name: Benchmark
 # dispatched manually while the release baseline stabilises (the plan requires
 # three consecutive stable runs before any threshold is introduced).
 #
+# The full 45MP run exhausts the hosted runner's paravirtual GPU memory
+# (kIOGPUCommandBufferCallbackErrorOutOfMemory) during batch export, so the
+# path-filtered pull_request run is compile/link-only. A full run must be
+# dispatched manually on a Mac with enough GPU memory.
+#
 # Promotion path (deliberately not enabled here):
 #   1. Three consecutive runs on the same runner class agree within the noise
 #      budget documented in docs/p4-5-performance-baseline.md.
@@ -27,6 +32,11 @@ on:
         type: choice
         options: [release, debug]
         default: release
+      mode:
+        description: Full benchmark run, or compile/link only
+        type: choice
+        options: [full, build-only]
+        default: full
 
 permissions:
   contents: read
@@ -67,6 +77,8 @@ jobs:
         run: arch -x86_64 /usr/bin/python3 Scripts/prepare_lensfun.py
 
       - name: Run benchmark
+        env:
+          BENCHMARK_BUILD_ONLY: ${{ (github.event_name == 'pull_request' || inputs.mode == 'build-only') && '1' || '0' }}
         run: |
           arch -x86_64 bash Scripts/run_benchmark.sh \
             "${{ inputs.config }}" \
@@ -80,3 +92,4 @@ jobs:
           name: benchmark-${{ github.run_id }}
           path: artifacts/benchmark/
           retention-days: 30
+          if-no-files-found: ignore
