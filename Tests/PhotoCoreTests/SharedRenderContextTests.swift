@@ -89,11 +89,16 @@ final class SharedRenderContextTests: XCTestCase {
                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
             return XCTFail("无法创建合成图")
         }
+        // CGContext 的 y 轴向上：画面底部（y ∈ [0, h/2]）填成天空色，
+        // 上半部（y ∈ [h/2, h]）填成深色；地平线放在中间。
+        // 统计只覆盖地平线以上的上半部，因此天空占比必须接近 0——
+        // 若实现误把地平线以下也计入，结果会明显大于阈值。
         bitmap.setFillColor(CGColor(colorSpace: Self.srgb, components: [0.72, 0.84, 1.0, 1])!)
-        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
+        bitmap.setFillColor(CGColor(colorSpace: Self.srgb, components: [0.12, 0.1, 0.08, 1])!)
+        bitmap.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 2))
         let image = CIImage(cgImage: try XCTUnwrap(bitmap.makeImage()))
-        // Horizon at the very bottom → almost no rows above it.
-        let fraction = SkyEnhancementEngine.measureSkyFraction(image: image, horizonNormY: 0.02)
+        let fraction = SkyEnhancementEngine.measureSkyFraction(image: image, horizonNormY: 0.5)
         XCTAssertLessThan(fraction, 0.06, "地平线以下的像素不得计入天空占比：\(fraction)")
     }
 }
