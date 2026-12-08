@@ -1,4 +1,4 @@
-.PHONY: build test check app run
+.PHONY: build test check app run bench
 build:
 	swift build -j 2
 test:
@@ -8,3 +8,5 @@ app:
 	bash Scripts/build_app.sh
 run: app
 	open build/PhotoAtelier.app
+bench:
+	bash Scripts/run_benchmark.sh release
