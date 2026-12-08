@@ -40,6 +40,15 @@ fi
 swift build -c "$CONFIG" -j 2
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
+# SwiftPM moved Swift module files into a `Modules/` directory (Swift 5.9+,
+# still true for the Swift 6.1 toolchain used by CI). Older toolchains wrote
+# `PhotoCore.swiftmodule` directly into the bin path, so keep that as a
+# fallback instead of hard-coding one layout.
+MODULE_DIR="$BIN/Modules"
+if [[ ! -e "$MODULE_DIR/PhotoCore.swiftmodule" ]]; then
+    MODULE_DIR="$BIN"
+fi
+
 if ! compgen -G "$BIN/PhotoCore.build/*.o" > /dev/null; then
     echo "run_benchmark: no PhotoCore object files in $BIN/PhotoCore.build" >&2
     exit 2
@@ -48,12 +57,35 @@ if [[ ! -f "$BIN/CLensfunBridge.build/CLensfunBridge.c.o" ]]; then
     echo "run_benchmark: missing $BIN/CLensfunBridge.build/CLensfunBridge.c.o" >&2
     exit 2
 fi
+if [[ ! -e "$MODULE_DIR/PhotoCore.swiftmodule" ]]; then
+    echo "run_benchmark: PhotoCore.swiftmodule not found (looked in $BIN/Modules and $BIN)" >&2
+    find "$BIN" -maxdepth 3 -name 'PhotoCore.swiftmodule*' -print >&2 || true
+    exit 2
+fi
 
 mkdir -p "$(dirname "$OUTPUT")" "$WORK"
 BENCH_BIN="$(dirname "$OUTPUT")/benchmark"
 
+# Prove the module search path actually resolves PhotoCore's public API before
+# compiling the 1.5k-line benchmark. A stale or empty module on the search path
+# otherwise shows up as dozens of misleading "cannot find type" errors.
+cat > "$WORK/photo_core_probe.swift" <<'EOF'
+import PhotoCore
+let probe: AdjustmentSettings.Type = AdjustmentSettings.self
+_ = probe
+EOF
+if ! swiftc -typecheck -Rmodule-loading \
+        -I "$MODULE_DIR" -I "$BIN/CLensfunBridge.build" \
+        "$WORK/photo_core_probe.swift"; then
+    echo "run_benchmark: PhotoCore module at $MODULE_DIR does not expose its public API" >&2
+    ls -la "$BIN" >&2 || true
+    ls -la "$BIN/Modules" >&2 || true
+    find "$BIN" -maxdepth 3 -name 'PhotoCore.swiftmodule*' -print >&2 || true
+    exit 2
+fi
+
 swiftc -O \
-    -I "$BIN" -I "$BIN/CLensfunBridge.build" \
+    -I "$MODULE_DIR" -I "$BIN/CLensfunBridge.build" \
     Scripts/benchmark.swift \
     "$BIN"/PhotoCore.build/*.o \
     "$BIN"/CLensfunBridge.build/CLensfunBridge.c.o \
