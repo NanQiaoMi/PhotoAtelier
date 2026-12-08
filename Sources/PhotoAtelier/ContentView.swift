@@ -143,6 +143,9 @@ struct ContentView: View {
     @State private var showLensPicker = false
     @State private var dropTargeted = false
     @State private var showHistoryPopover = false
+    @State private var showTrashPanel = false
+    @State private var showProjectRename = false
+    @State private var projectRenameDraft = ""
     /// Test/verification hook: `--initial-tab <0...7>` opens the inspector on a
     /// specific tab so layout screenshots do not depend on accessibility clicks.
     private static var defaultInspectorTab: Int {
@@ -248,12 +251,23 @@ struct ContentView: View {
         .sheet(isPresented: $model.showSelectiveSyncSheet) {
             SelectiveSyncSheet(model: model)
         }
+        .sheet(isPresented: $showTrashPanel) {
+            TrashPanel(model: model)
+        }
         .alert("重命名虚拟副本", isPresented: $model.showRenameCopyAlert) {
             TextField("副本名称", text: $model.renameCopyNewName)
             Button("确定") {
                 model.confirmRenameActiveVirtualCopy()
             }
             Button("取消", role: .cancel) {}
+        }
+        .alert("重命名项目", isPresented: $showProjectRename) {
+            TextField("项目名称", text: $projectRenameDraft)
+            Button("保存") { model.renameCurrentProject(projectRenameDraft) }
+                .disabled(projectRenameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅修改资料库中的项目显示名，不改变磁盘目录名。")
         }
     }
 
@@ -306,15 +320,25 @@ struct ContentView: View {
             HStack {
                 sectionLabel("照片资料库")
                 Spacer()
-                Text(String(format: "%02d", model.photos.count)).font(.system(size: 11, design: .monospaced))
+                Text(String(format: "%02d", model.libraryPhotos.count)).font(.system(size: 11, design: .monospaced))
                     .foregroundColor(AtelierPalette.muted)
             }.padding(.horizontal, 18).padding(.top, 23)
             cullingControls
             if let root = model.inputRoot {
                 HStack(spacing: 6) {
-                    Label(root.lastPathComponent, systemImage: "folder.fill")
+                    Label(model.projectDisplayName, systemImage: "folder.fill")
                         .font(.system(size: 12)).lineLimit(1).help(root.path)
                         .foregroundColor(.white.opacity(0.85))
+                    Button {
+                        projectRenameDraft = model.projectDisplayName
+                        showProjectRename = true
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 9))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(AtelierPalette.muted)
+                    .help("重命名项目显示名（不改变磁盘目录）")
                     if model.tetheredState.isWatching {
                         Circle().fill(Color.green).frame(width: 6, height: 6)
                         Text("联机").font(.system(size: 9, weight: .bold)).foregroundColor(.green)
@@ -351,6 +375,17 @@ struct ContentView: View {
                         .font(.system(size: 12))
                     Text("JPEG · PNG · TIFF · HEIC · WebP\nAVIF · RAW · 也可拖入照片或文件夹")
                         .font(.system(size: 10)).multilineTextAlignment(.center).lineSpacing(5)
+                }.foregroundColor(AtelierPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.libraryPhotos.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "trash").font(.system(size: 24, weight: .ultraLight))
+                    Text("资料库中没有可见照片").font(.system(size: 11))
+                    Text(model.trashRecordCount > 0
+                         ? "回收站中有 \(model.trashRecordCount) 条记录，原图仍在原目录。"
+                         : "已移入回收站或清空的照片会保持隐藏。")
+                        .font(.system(size: 9))
+                    Button("打开回收站") { showTrashPanel = true }
+                        .font(.system(size: 10)).buttonStyle(.plain).foregroundColor(AtelierPalette.accent)
                 }.foregroundColor(AtelierPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.visiblePhotos.isEmpty {
                 VStack(spacing: 10) {
@@ -398,7 +433,7 @@ struct ContentView: View {
                 } else {
                     Button("自动挑图") { model.runAutoCull() }
                         .font(.system(size: 10)).buttonStyle(.bordered)
-                        .disabled(model.photos.isEmpty || model.scanning || model.batchRunning)
+                        .disabled(model.libraryPhotos.isEmpty || model.scanning || model.batchRunning)
                         .help("启发式分析清晰度/曝光/闭眼并填入星级与废片建议；持久化至本地索引，原片完全不变。")
                 }
                 Spacer(minLength: 0)
@@ -596,6 +631,11 @@ struct ContentView: View {
                     model.showSelectiveSyncSheet = true
                 }
             }
+
+            Divider()
+            Button("移到回收站", role: .destructive) {
+                model.moveToTrash(photoIDs: [item.id])
+            }
         }
     }
 
@@ -665,6 +705,12 @@ struct ContentView: View {
                     .fixedSize()
                 }
             }
+            Button { showTrashPanel = true } label: {
+                Label("回收站", systemImage: "trash")
+                    .font(.system(size: 10))
+                    .foregroundColor(AtelierPalette.muted)
+            }.buttonStyle(.plain)
+                .help("查看回收站（软删除，原图不删除，保留 30 天）")
 
             Spacer(minLength: 0)
             if model.previewBusy { ProgressView().controlSize(.mini) }
@@ -965,6 +1011,7 @@ struct ContentView: View {
                                   range: 1...400, percent: true)
             }
             }
+            ExportTemplatePanel(settings: $model.exportSettings)
             HStack {
                 Text("批量并发").font(.system(size: 11))
                 Spacer()
@@ -1289,12 +1336,12 @@ struct ContentView: View {
                         Text(model.currentFile).font(.system(size: 10)).lineLimit(1)
                         ProgressView(value: model.progress).progressViewStyle(.linear).frame(maxWidth: 210)
                     }
-                    Text("\(model.processed) / \(model.photos.count)").font(.system(size: 10, design: .monospaced)).foregroundColor(AtelierPalette.muted)
+                    Text("\(model.processed) / \(model.libraryPhotos.count)").font(.system(size: 10, design: .monospaced)).foregroundColor(AtelierPalette.muted)
                     Spacer()
                     Button("安全取消") { model.cancelBatch() }.font(.system(size: 11)).buttonStyle(.bordered)
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(model.photos.isEmpty ? "准备好你的下一组作品" : (model.automaticRecipe == nil ? "将当前配方应用于全部 \(model.photos.count) 张照片" : "逐张分析并处理全部 \(model.photos.count) 张照片"))
+                        Text(model.libraryPhotos.isEmpty ? "准备好你的下一组作品" : (model.automaticRecipe == nil ? "将当前配方应用于全部 \(model.libraryPhotos.count) 张照片" : "逐张分析并处理全部 \(model.libraryPhotos.count) 张照片"))
                             .font(.system(size: 11, weight: .medium))
                         Text("\(model.exportSettings.format.title)  ·  \(model.exportSettings.colorSpace.title)  ·  独立目录导出")
                             .font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
@@ -1310,7 +1357,7 @@ struct ContentView: View {
                         }.font(.system(size: 12, weight: .semibold)).padding(.horizontal, 19).padding(.vertical, 12)
                             .foregroundColor(AtelierPalette.background).background(AtelierPalette.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }.buttonStyle(.plain).disabled(model.photos.isEmpty || model.previewBusy || model.scanning || model.lutLibraryBusy || (model.automaticRecipe != nil && model.analysisBusy))
+                    }.buttonStyle(.plain).disabled(model.libraryPhotos.isEmpty || model.previewBusy || model.scanning || model.lutLibraryBusy || (model.automaticRecipe != nil && model.analysisBusy))
                 }
             }.padding(.horizontal, 22).frame(height: 77)
         }.background(AtelierPalette.panel)

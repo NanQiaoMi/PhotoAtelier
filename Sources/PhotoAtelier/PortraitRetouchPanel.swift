@@ -11,6 +11,7 @@ import SwiftUI
 /// instead of silently rendering nothing.
 struct PortraitRetouchPanel: View {
     @ObservedObject var model: AppModel
+    @State private var themePresetStrength: Double = 1.0
 
     private var settings: PortraitRefinementSettings {
         model.effectivePortrait(forPersonIndex: model.selectedPersonIndex)
@@ -400,6 +401,7 @@ struct PortraitRetouchPanel: View {
 
     private var makeupSection: some View {
         VStack(alignment: .leading, spacing: 0) {
+            makeupThemeSection
             HStack(spacing: 8) {
                 Label("妆容与面部微调 v2", systemImage: "paintpalette")
                     .font(.system(size: 11, weight: .medium))
@@ -461,6 +463,85 @@ struct PortraitRetouchPanel: View {
             .disabled(!model.canEditMakeup)
             .opacity(model.canEditMakeup ? 1 : 0.45)
         }
+    }
+
+    private var themeColumns: [GridItem] {
+        [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    }
+
+    private var makeupThemeSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Label("主题妆容", systemImage: "wand.and.stars")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                Spacer(minLength: 0)
+                Text(model.currentMakeupThemePresetMatch()?.title ?? "自定义")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(AtelierPalette.accent)
+            }
+            Text("主题是已有妆容滑杆的组合宏，不新增配方字段。")
+                .font(.system(size: 8.5))
+                .foregroundColor(AtelierPalette.muted)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            LazyVGrid(columns: themeColumns, spacing: 6) {
+                ForEach(MakeupThemePreset.allCases) { preset in
+                    makeupThemeCard(preset)
+                }
+            }
+
+            AdjustmentSlider(title: "套用程度", value: $themePresetStrength,
+                             range: 0...1, percent: true)
+            Text("0% 不改变，100% 完全采用主题。")
+                .font(.system(size: 8))
+                .foregroundColor(AtelierPalette.muted)
+        }
+        .padding(.bottom, 10)
+        .disabled(!model.canEditMakeup || model.batchRunning)
+        .opacity((model.canEditMakeup && !model.batchRunning) ? 1 : 0.45)
+    }
+
+    private func makeupThemeCard(_ preset: MakeupThemePreset) -> some View {
+        let isCurrent = model.currentMakeupThemePresetMatch() == preset
+        return Button {
+            model.applyMakeupThemePreset(preset, strength: themePresetStrength)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(preset.title)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(isCurrent ? AtelierPalette.accent : .white.opacity(0.85))
+                    Spacer(minLength: 0)
+                    if isCurrent {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 8))
+                            .foregroundColor(AtelierPalette.accent)
+                    }
+                }
+                Text(preset.summary)
+                    .font(.system(size: 7.5))
+                    .foregroundColor(AtelierPalette.muted)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .background(isCurrent ? AtelierPalette.accent.opacity(0.14) : Color.white.opacity(0.03))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(isCurrent ? AtelierPalette.accent.opacity(0.55)
+                                            : Color.white.opacity(0.07),
+                                  lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(preset.summary)
     }
 
     private func makeupColorRow(title: String, color: Binding<Color>) -> some View {
