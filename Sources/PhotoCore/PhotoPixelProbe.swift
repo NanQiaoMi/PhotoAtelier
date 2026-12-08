@@ -11,7 +11,10 @@ import ImageIO
 public extension PhotoLoader {
     /// Returns `width × height` from container metadata, or `nil` when the file
     /// cannot be read or has no usable dimensions.
-    static func probePixelCount(url: URL) -> Int? {
+    ///
+    /// Named distinctly from P4-2's preview probe so the two independent PRs
+    /// can land in either order without a duplicate-declaration build break.
+    static func probeContainerPixelCount(url: URL) -> Int? {
         guard url.isFileURL,
               let source = CGImageSourceCreateWithURL(url.standardizedFileURL as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {

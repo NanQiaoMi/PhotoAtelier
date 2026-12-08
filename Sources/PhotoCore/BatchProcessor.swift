@@ -65,7 +65,7 @@ public final class BatchProcessor {
         // fixed 4. The probe reads container metadata only (no decode), so it is
         // cheap even for a full delivery, and it is capped so a pathological
         // folder cannot turn batch start into a file-system crawl.
-        let pixelCounts = items.prefix(200).map { PhotoLoader.probePixelCount(url: $0.url) ?? 0 }
+        let pixelCounts = items.prefix(200).map { PhotoLoader.probeContainerPixelCount(url: $0.url) ?? 0 }
         let adaptiveConcurrency = ParallelBatch.adaptiveConcurrency(pixelCounts: pixelCounts,
                                                                    requested: maxConcurrency)
         var manifest = BatchManifest(

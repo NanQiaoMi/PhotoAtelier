@@ -132,11 +132,11 @@ for item in probeCases {
     let url = root.appendingPathComponent(item.name)
     try writeJPEG(url, width: item.width, height: item.height)
     let expected = item.width * item.height
-    let actual = PhotoLoader.probePixelCount(url: url)
+    let actual = PhotoLoader.probeContainerPixelCount(url: url)
     record("probe.\(item.name)", actual == expected, "expected \(expected), got \(actual.map(String.init) ?? "nil")")
     probeRows.append(["file": item.name, "expected": expected, "actual": actual ?? -1])
 }
-record("probe.missingFile", PhotoLoader.probePixelCount(url: root.appendingPathComponent("nope.jpg")) == nil,
+record("probe.missingFile", PhotoLoader.probeContainerPixelCount(url: root.appendingPathComponent("nope.jpg")) == nil,
        "a missing file must report unknown, not zero")
 
 // MARK: - 3. 真实批处理：清单记录实际并发

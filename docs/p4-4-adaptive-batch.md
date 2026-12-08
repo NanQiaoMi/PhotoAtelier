@@ -39,16 +39,17 @@ P4-4 的目标是：
 
 `Sources/PhotoCore/BatchProcessor.swift` 在批次启动前：
 
-1. 用 `PhotoLoader.probePixelCount(url:)` 探测前 200 项的容器尺寸（只读元数据，
+1. 用 `PhotoLoader.probeContainerPixelCount(url:)` 探测前 200 项的容器尺寸（只读元数据，
    不解码像素，避免批次启动退化为文件系统遍历）；
 2. 计算自适应窗口，并用它替代 `ParallelBatch.effectiveConcurrency(maxConcurrency)`；
 3. 把 `concurrencySummary` 追加到 `manifest.exportSummary`；
 4. 在返回的 `BatchSummary.effectiveConcurrency` 中回报实际窗口。
 
-`PhotoLoader.probePixelCount` 位于 `Sources/PhotoCore/PhotoPixelProbe.swift`：
+`PhotoLoader.probeContainerPixelCount` 位于 `Sources/PhotoCore/PhotoPixelProbe.swift`：
 仅通过 ImageIO 读取容器内的 `PixelWidth` / `PixelHeight`，读取失败或尺寸非法
 时返回 `nil`。该文件独立于 P4-2 的预览解码改动，避免两个 PR 在
-`PhotoIO.swift` 上产生耦合。
+`PhotoIO.swift` 上产生耦合；名称也与 P4-2 的 `probePixelCount` 区分，两个 PR
+以任意顺序合入都不会出现重复声明。
 
 ---
 
