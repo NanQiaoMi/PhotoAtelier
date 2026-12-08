@@ -72,17 +72,24 @@ public struct FolderCatalog: Codable, Equatable {
     public var rootPath: String
     public var records: [String: PhotoAttributeRecord]
     public var updatedAt: Date
+    /// Optional so catalogs written before the trash/project features still decode.
+    public var trash: TrashBin?
+    public var project: ProjectRecord?
 
     public init(
         version: Int = currentVersion,
         rootPath: String,
         records: [String: PhotoAttributeRecord] = [:],
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        trash: TrashBin? = nil,
+        project: ProjectRecord? = nil
     ) {
         self.version = version
         self.rootPath = rootPath
         self.records = records
         self.updatedAt = updatedAt
+        self.trash = trash
+        self.project = project
     }
 }
 
@@ -137,6 +144,26 @@ public final class PhotoLibraryIndex {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(catalog)
         try data.write(to: fileURL, options: [.atomic])
+    }
+
+    /// Convenience accessors so callers never have to distinguish an old catalog
+    /// (nil) from an empty trash or an unset project.
+    public static func trash(for catalog: FolderCatalog) -> TrashBin {
+        catalog.trash ?? TrashBin()
+    }
+
+    public static func setTrash(_ trash: TrashBin?, in catalog: inout FolderCatalog) {
+        catalog.trash = trash
+        catalog.updatedAt = Date()
+    }
+
+    public static func project(for catalog: FolderCatalog) -> ProjectRecord? {
+        catalog.project
+    }
+
+    public static func setProject(_ project: ProjectRecord?, in catalog: inout FolderCatalog) {
+        catalog.project = project
+        catalog.updatedAt = Date()
     }
 
     /// Helper to extract relative path from root.

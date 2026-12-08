@@ -14,10 +14,10 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `Sources/PhotoCore/` | 核心图像处理与业务引擎：`PhotoEngine.swift`（主处理管线）、`Models.swift`（配方结构与 v1–v33 版本门禁）、色彩/曲线/LUT/创意效果/局部蒙版/人像精修与五官骨相微雕/景深/天空/批处理/交付服务 |
+| `Sources/PhotoCore/` | 核心图像处理与业务引擎：`PhotoEngine.swift`（主处理管线）、`Models.swift`（配方结构与 v1–v33 版本门禁）、色彩/曲线/LUT/创意效果/局部蒙版/人像精修与五官骨相微雕/景深/天空/批处理/交付服务/回收站与轻项目化/导出模板/妆容主题 |
 | `Sources/PhotoAtelier/` | SwiftUI 原生界面与交互状态：`ContentView.swift`、`AppModel.swift`、`PhotoCanvas.swift`、`PortraitRetouchPanel.swift`、`PresetShelfView.swift` 及各专项面板与冒烟脚本入口 |
 | `Sources/CLensfunBridge/` | Lensfun 0.3.4 C 语言动态库桥接层（依赖 `.dependencies/lensfun`） |
-| `Tests/PhotoCoreTests/` | 单元、像素兼容与回归测试集（当前共 **817** 项测试） |
+| `Tests/PhotoCoreTests/` | 单元、像素兼容与回归测试集（基线 **866** 项 + M4 G-04/G-05/G-08 新增 **27** 项 = **893** 项；本机无 XCTest，新增项待 CI 执行） |
 | `Scripts/` | `prepare_lensfun.py`（固定 wheel 拉取与校验）、`build_app.sh` / `verify_app.py`（签名打包与合规校验）、`ui_smoke.sh`（GUI 冒烟）、`evaluate_aesthetic.swift`（审美切片评测） |
 | `.github/workflows/ci.yml` | GitHub Actions macOS 构建与全量测试工作流 |
 | `docs/` | 差距分析、实拍自然度复盘（`p2-face-naturalness-gap-analysis.md`）、RAW 评估（`raw-engine-evaluation.md`）、开发交接（`development-handover.md`）与关键架构决策（`DECISIONS.md`） |

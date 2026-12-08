@@ -88,6 +88,12 @@ final class AppModel: ObservableObject {
     private(set) var lastReferenceColorURL: URL?
     private var currentCatalog: FolderCatalog?
     private var catalogSaveWorkItem: DispatchWorkItem?
+    private let catalogWriteQueue = DispatchQueue(label: "PhotoAtelier.catalog-writes",
+                                                  qos: .utility)
+    /// Session mirror of the catalog's hidden relative paths (active trash plus
+    /// purged tombstones). `photos` keeps every scanned item so restoring never
+    /// requires a rescan.
+    @Published private(set) var hiddenRelativePaths: Set<String> = []
 
     // P1-C culling session state: ratings/rejections/quality reports live on
     // `PhotoItem` and are deliberately never written to recipes or disk.
@@ -335,8 +341,40 @@ final class AppModel: ObservableObject {
 
     var selectedPhoto: PhotoItem? { photos.first { $0.id == selectedID } }
 
+    /// Photos still part of the library: trashed and purged entries are hidden.
+    var libraryPhotos: [PhotoItem] {
+        photos.filter { !hiddenRelativePaths.contains($0.relativePath) }
+    }
+    var libraryPhotoCount: Int { libraryPhotos.count }
     /// Photos visible in the sidebar under the current session culling filter.
-    var visiblePhotos: [PhotoItem] { PhotoSelection.filtered(photos, filter: cullFilter) }
+    var visiblePhotos: [PhotoItem] {
+        PhotoSelection.filtered(libraryPhotos, filter: cullFilter)
+    }
+    /// Soft-deleted photos still present in `photos`; no original file was moved.
+    var trashedPhotos: [PhotoItem] {
+        photos.filter { trashRecord(for: $0) != nil }
+    }
+    private func firstNonTrashed(in items: [PhotoItem]) -> PhotoItem? {
+        items.first { !hiddenRelativePaths.contains($0.relativePath) }
+    }
+    var projectDisplayName: String {
+        guard let root = inputRoot else { return currentCatalog?.project?.resolvedDisplayName ?? "" }
+        if let project = currentCatalog?.project,
+           project.rootPath == root.standardizedFileURL.path {
+            return project.resolvedDisplayName
+        }
+        return root.lastPathComponent
+    }
+    func trashRecord(for photo: PhotoItem) -> TrashRecord? {
+        currentCatalog?.trash?.record(for: photo.relativePath)
+    }
+    func trashRemainingDays(for photo: PhotoItem) -> Int? {
+        guard let record = trashRecord(for: photo) else { return nil }
+        return TrashRetention.remainingDays(deletedAt: record.deletedAt, now: Date())
+    }
+    /// Number of catalog trash records, including entries whose original file is
+    /// no longer in the scanned library.
+    var trashRecordCount: Int { currentCatalog?.trash?.records.count ?? 0 }
     var selectedOption: LUTOption? { lutOptions.first { $0.id == selectedLUT } }
     var activeMaskIndex: Int? { adjustments.masks.firstIndex { $0.id == selectedMask } }
     var maskInteractionActive: Bool { drawingMask || maskEditMode || pickingMaskColor }
@@ -384,7 +422,9 @@ final class AppModel: ObservableObject {
         if requiredVersion > recipe.version { recipe.version = requiredVersion }
         return recipe
     }
-    var progress: Double { photos.isEmpty ? 0 : Double(processed) / Double(photos.count) }
+    var progress: Double {
+        libraryPhotoCount == 0 ? 0 : Double(processed) / Double(libraryPhotoCount)
+    }
 
     private var supportRoot: URL {
         libraryRootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -481,6 +521,9 @@ final class AppModel: ObservableObject {
     private func prepareLibraryTransition() {
         // A different library starts a new editing session: snapshots captured
         // for the previous photos must not be undone onto the new selection.
+        cancelPendingCatalogSave()
+        currentCatalog = nil
+        hiddenRelativePaths = []
         resetUndoHistory()
         // Import issues belong to the previous selection; never leave a stale
         // "N items were not imported" hint on the new library.
@@ -593,21 +636,27 @@ final class AppModel: ObservableObject {
                     let added = merged.count - existing.count
                     self.photos = merged
                     self.status = added > 0
-                        ? "已追加 \(added) 张照片 · 共 \(merged.count) 张 · 原图保持不变"
+                        ? "已追加 \(added) 张照片 · 共 \(self.libraryPhotoCount) 张 · 原图保持不变"
                         : "没有新增照片；重复或不支持的项目已记录。"
-                    if self.selectedID == nil, let first = merged.first { self.selectPhoto(first) }
+                    if self.selectedID == nil, let first = self.firstNonTrashed(in: merged) {
+                        self.selectPhoto(first)
+                    }
                 } else {
+                    // Reset the previous library before loading the new catalog:
+                    // `restoreCatalogAttributes` must be the last catalog write
+                    // for this transition, not be wiped by the reset afterwards.
+                    self.prepareLibraryTransition()
                     var incoming = PhotoSelection.items(fileURLs: importedURLs, root: root)
                     self.restoreCatalogAttributes(for: &incoming, root: root)
-                    self.prepareLibraryTransition()
                     self.inputRoot = root
                     self.photos = incoming
-                    self.selectedID = incoming.first?.id
-                    self.selectedIDs = incoming.first.map { [$0.id] } ?? []
+                    let first = self.firstNonTrashed(in: incoming)
+                    self.selectedID = first?.id
+                    self.selectedIDs = first.map { [$0.id] } ?? []
                     self.beforeImage = nil; self.afterImage = nil; self.thumbnails = [:]
                     self.status = incoming.isEmpty
                         ? "所选项目中没有被支持的照片。"
-                        : "已载入 \(incoming.count) 张照片 · \(root.lastPathComponent) · 原图保持不变"
+                        : "已载入 \(self.libraryPhotoCount) 张照片 · \(root.lastPathComponent) · 原图保持不变"
                     self.requestPreview(immediate: true)
                 }
             }
@@ -630,8 +679,22 @@ final class AppModel: ObservableObject {
     // MARK: - P1-D Library Persistence (Non-destructive attribute catalog)
 
     func restoreCatalogAttributes(for items: inout [PhotoItem], root: URL) {
-        let catalog = libraryIndex.loadCatalog(forRoot: root)
+        cancelPendingCatalogSave()
+        var catalog = libraryIndex.loadCatalog(forRoot: root)
+        if var trash = catalog.trash {
+            let expired = trash.purgeExpired(now: Date())
+            if !expired.isEmpty {
+                catalog.trash = trash
+                catalog.updatedAt = Date()
+                do {
+                    try writeCatalog(catalog, forRoot: root)
+                } catch {
+                    present(error)
+                }
+            }
+        }
         currentCatalog = catalog
+        hiddenRelativePaths = catalog.trash?.hiddenPaths ?? []
         for i in items.indices {
             let rel = PhotoLibraryIndex.relativePath(of: items[i].url, relativeTo: root)
             if let rec = catalog.records[rel] {
@@ -648,13 +711,208 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func saveCatalogDebounced() {
+    // MARK: - G-04 Library Trash & Lightweight Projects
+
+    /// Soft-deletes photos by id (`PhotoItem.id == url.path`). Files are never
+    /// touched; only the current folder catalog records the trashed relative path.
+    func moveToTrash(photoIDs: [String]) {
+        guard let root = inputRoot else {
+            status = "先打开一个照片文件夹，再使用回收站。"
+            return
+        }
+        let targetIDs = Set(photoIDs)
+        let targets = photos.filter { targetIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
+
+        var catalog = freshCatalog(forRoot: root)
+        var trash = catalog.trash ?? TrashBin()
+        let relativePaths = targets.map(\.relativePath)
+        trash.moveToTrash(relativePaths: relativePaths, at: Date())
+        catalog.trash = trash
+        catalog.updatedAt = Date()
+        guard persistCatalog(catalog, forRoot: root) else { return }
+
+        let movedIDs = Set(targets.map(\.id))
+        let selectedWasMoved = selectedID.map { movedIDs.contains($0) } ?? false
+        var nextSelection: PhotoItem?
+        if selectedWasMoved, let currentID = selectedID {
+            if let index = visiblePhotos.firstIndex(where: { $0.id == currentID }) {
+                nextSelection = visiblePhotos.dropFirst(index + 1).first { !movedIDs.contains($0.id) }
+                    ?? visiblePhotos.prefix(index).last { !movedIDs.contains($0.id) }
+            } else {
+                nextSelection = visiblePhotos.first { !movedIDs.contains($0.id) }
+            }
+        }
+        hiddenRelativePaths = trash.hiddenPaths
+        selectedIDs.subtract(movedIDs)
+        if selectedWasMoved {
+            if let next = nextSelection {
+                selectPhotoInternal(next, updateMultiSelect: true)
+            } else {
+                clearSelectionForTrash()
+            }
+        }
+        status = "已移入回收站 \(targets.count) 张 · 原图仍保留在原目录，30 天内可恢复"
+    }
+
+    /// Restores soft-deleted paths. Unknown paths are a no-op.
+    func restoreFromTrash(relativePaths: [String]) {
+        guard let root = inputRoot else {
+            status = "先打开一个照片文件夹，再使用回收站。"
+            return
+        }
+        let paths = Set(relativePaths)
+        guard !paths.isEmpty else { return }
+
+        // Restoring is also a read point for the 30-day rule: expire first so a
+        // stale panel cannot resurrect an entry whose retention already ended.
+        purgeExpiredTrashIfNeeded()
+        var catalog = freshCatalog(forRoot: root)
+        var trash = catalog.trash ?? TrashBin()
+        let before = trash.records.count
+        trash.restore(relativePaths: Array(paths))
+        let restoredCount = before - trash.records.count
+        guard restoredCount > 0 else {
+            status = "所选照片已过期或不在回收站中。"
+            return
+        }
+        catalog.trash = trash
+        catalog.updatedAt = Date()
+        guard persistCatalog(catalog, forRoot: root) else { return }
+
+        hiddenRelativePaths = trash.hiddenPaths
+        reconcileSelectionAfterTrashChange()
+        status = "已恢复 \(restoredCount) 张照片 · 原图始终留在原目录"
+    }
+
+    /// Moves every active trash entry into the purged tombstone set so the photos
+    /// stay hidden. Original files remain untouched.
+    func emptyTrash() {
+        guard let root = inputRoot else { return }
+        var catalog = freshCatalog(forRoot: root)
+        guard let existing = catalog.trash, !existing.records.isEmpty else {
+            status = "回收站已经为空。"
+            return
+        }
+        catalog.trash?.empty()
+        catalog.updatedAt = Date()
+        guard persistCatalog(catalog, forRoot: root) else { return }
+        hiddenRelativePaths = catalog.trash?.hiddenPaths ?? []
+        reconcileSelectionAfterTrashChange()
+        status = "已清空回收站记录 · 原图仍在原目录，未被删除"
+    }
+
+    /// Applies the 30-day retention rule without waiting for a folder rescan.
+    /// Expired records become tombstones, so the photos stay hidden.
+    func purgeExpiredTrashIfNeeded() {
+        guard let root = inputRoot else { return }
+        var catalog = freshCatalog(forRoot: root)
+        guard var trash = catalog.trash, !trash.records.isEmpty else { return }
+        let expired = trash.purgeExpired(now: Date())
+        guard !expired.isEmpty else { return }
+        catalog.trash = trash
+        catalog.updatedAt = Date()
+        guard persistCatalog(catalog, forRoot: root) else { return }
+        hiddenRelativePaths = trash.hiddenPaths
+        reconcileSelectionAfterTrashChange()
+        status = "回收站中 \(expired.count) 张照片已超过 30 天，记录已清除并保持隐藏；原图仍在原目录。"
+    }
+
+    /// Renames the current folder project. An empty/whitespace name is rejected.
+    func renameCurrentProject(_ name: String) {
+        guard let root = inputRoot else {
+            status = "先打开一个照片文件夹，再命名项目。"
+            return
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            status = "项目名称不能为空；已保留原名称。"
+            return
+        }
+        var catalog = freshCatalog(forRoot: root)
+        let project = ProjectRecord(rootPath: root.standardizedFileURL.path,
+                                    displayName: trimmed,
+                                    lastOpenedAt: Date())
+        catalog.project = project
+        catalog.updatedAt = Date()
+        guard persistCatalog(catalog, forRoot: root) else { return }
+        status = "项目已命名为「\(project.displayName)」"
+    }
+
+    @discardableResult
+    private func persistCatalog(_ catalog: FolderCatalog, forRoot root: URL) -> Bool {
+        cancelPendingCatalogSave()
+        do {
+            try writeCatalog(catalog, forRoot: root)
+            currentCatalog = catalog
+            return true
+        } catch {
+            present(error)
+            return false
+        }
+    }
+
+    private func cancelPendingCatalogSave() {
         catalogSaveWorkItem?.cancel()
+        catalogSaveWorkItem = nil
+    }
+
+    private func writeCatalog(_ catalog: FolderCatalog, forRoot root: URL) throws {
+        try catalogWriteQueue.sync {
+            try libraryIndex.saveCatalog(catalog, forRoot: root)
+        }
+    }
+
+    /// Fresh disk state plus the current in-memory culling attributes. Mutations
+    /// use this instead of the cached catalog so a pending debounce can never
+    /// overwrite trash/project data, while ratings are not lost before they flush.
+    private func freshCatalog(forRoot root: URL) -> FolderCatalog {
+        var catalog = libraryIndex.loadCatalog(forRoot: root)
+        for photo in photos {
+            libraryIndex.updateRecord(in: &catalog, for: photo.url, relativeTo: root) { rec in
+                rec.rating = photo.rating
+                rec.isRejected = photo.isRejected
+                rec.qualityReport = photo.qualityReport
+                rec.adjustments = photo.adjustments
+                rec.lutIdentifier = photo.lutIdentifier
+                rec.virtualCopies = photo.virtualCopies
+            }
+        }
+        return catalog
+    }
+
+    private func reconcileSelectionAfterTrashChange() {
+        let visibleIDs = Set(visiblePhotos.map(\.id))
+        selectedIDs.formIntersection(visibleIDs)
+        if let selectedID, visibleIDs.contains(selectedID) { return }
+        if let first = visiblePhotos.first {
+            selectPhotoInternal(first, updateMultiSelect: true)
+        } else {
+            clearSelectionForTrash()
+        }
+    }
+
+    private func clearSelectionForTrash() {
+        selectedID = nil
+        selectedIDs = []
+        beforeImage = nil
+        afterImage = nil
+        pendingPreview?.cancel()
+        previewToken?.cancel()
+        previewGate.invalidate()
+        previewBusy = false
+    }
+
+    func saveCatalogDebounced() {
+        cancelPendingCatalogSave()
         guard let root = inputRoot else { return }
         let currentPhotos = photos
         let item = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            var catalog = self.currentCatalog ?? self.libraryIndex.loadCatalog(forRoot: root)
+            // Load the latest catalog from disk and merge only the culling
+            // attributes, so trash/project changes written synchronously are
+            // never replaced by a stale in-memory snapshot.
+            var catalog = self.libraryIndex.loadCatalog(forRoot: root)
             for photo in currentPhotos {
                 self.libraryIndex.updateRecord(in: &catalog, for: photo.url, relativeTo: root) { rec in
                     rec.rating = photo.rating
@@ -665,13 +923,19 @@ final class AppModel: ObservableObject {
                     rec.virtualCopies = photo.virtualCopies
                 }
             }
-            try? self.libraryIndex.saveCatalog(catalog, forRoot: root)
-            DispatchQueue.main.async {
-                self.currentCatalog = catalog
+            do {
+                try self.libraryIndex.saveCatalog(catalog, forRoot: root)
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.inputRoot?.standardizedFileURL.path == root.standardizedFileURL.path
+                    else { return }
+                    self.present(error)
+                }
             }
         }
         catalogSaveWorkItem = item
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: item)
+        catalogWriteQueue.asyncAfter(deadline: .now() + 0.35, execute: item)
     }
 
     func reloadFolder() {
@@ -694,11 +958,16 @@ final class AppModel: ObservableObject {
                     var restoredItems = items
                     self.restoreCatalogAttributes(for: &restoredItems, root: root)
                     self.photos = restoredItems
-                    if !restoredItems.contains(where: { $0.id == self.selectedID }) {
-                        self.selectedID = restoredItems.first?.id
+                    let selectedIsVisible = self.selectedID
+                        .flatMap { id in restoredItems.first { $0.id == id } }
+                        .map { !self.hiddenRelativePaths.contains($0.relativePath) } ?? false
+                    if !selectedIsVisible {
+                        self.selectedID = self.firstNonTrashed(in: restoredItems)?.id
                     }
                     self.selectedIDs = self.selectedID.map { [$0] } ?? []
-                    self.status = restoredItems.isEmpty ? "此文件夹中没有支持的照片。" : "已载入 \(restoredItems.count) 张照片 · 原图保持不变"
+                    self.status = restoredItems.isEmpty
+                        ? "此文件夹中没有支持的照片。"
+                        : "已载入 \(self.libraryPhotoCount) 张照片 · 原图保持不变"
                     self.requestPreview(immediate: true)
                 case .failure(let error): self.present(error)
                 }
@@ -863,7 +1132,8 @@ final class AppModel: ObservableObject {
         if selectedIDs.contains(photo.id) {
             selectedIDs.remove(photo.id)
             if selectedID == photo.id {
-                if let nextID = selectedIDs.first, let nextPhoto = photos.first(where: { $0.id == nextID }) {
+                if let nextID = selectedIDs.first,
+                   let nextPhoto = libraryPhotos.first(where: { $0.id == nextID }) {
                     selectPhotoInternal(nextPhoto, updateMultiSelect: false)
                 } else {
                     selectedID = nil
@@ -877,8 +1147,8 @@ final class AppModel: ObservableObject {
     }
 
     func selectAllPhotos() {
-        selectedIDs = Set(photos.map(\.id))
-        if selectedID == nil, let first = photos.first {
+        selectedIDs = Set(libraryPhotos.map(\.id))
+        if selectedID == nil, let first = libraryPhotos.first {
             selectPhotoInternal(first, updateMultiSelect: false)
         }
     }
@@ -1370,7 +1640,7 @@ final class AppModel: ObservableObject {
     }
 
     func startBatch() {
-        guard !batchRunning, !lutLibraryBusy, let input = inputRoot, !photos.isEmpty else { return }
+        guard !batchRunning, !lutLibraryBusy, let input = inputRoot, !libraryPhotos.isEmpty else { return }
         guard lutContractReady else { status = "请先确认自定义 LUT 的输入／输出空间，再开始批处理。"; return }
         if outputRoot == nil { chooseOutput() }
         guard let output = outputRoot else { return }
@@ -1379,7 +1649,7 @@ final class AppModel: ObservableObject {
         cancelMaskInteraction()
         // Freeze the recipe and the session culling selection before moving work
         // off the UI thread; neither ratings nor skip options are recipe data.
-        let snapshot = recipe; let items = photos; let cube = selectedOption?.cube
+        let snapshot = recipe; let items = libraryPhotos; let cube = selectedOption?.cube
         let selection = exportSelectionOptions
         let concurrency = ParallelBatch.effectiveConcurrency(batchConcurrency)
         let token = CancellationToken(); batchToken = token
@@ -1429,7 +1699,7 @@ final class AppModel: ObservableObject {
     func setCullFilter(_ filter: PhotoCullFilter) {
         cullFilter = filter
         status = filter == .all
-            ? "显示全部 \(photos.count) 张照片。"
+            ? "显示全部 \(libraryPhotoCount) 张照片。"
             : "当前筛选：\(filter.title)；评级/废片为会话状态，不写配方。"
     }
 
@@ -1475,13 +1745,13 @@ final class AppModel: ObservableObject {
     /// Runs the heuristic culling analysis in the background. Results are applied
     /// on the main thread; manual ratings/rejections are never overwritten.
     func runAutoCull() {
-        guard !batchRunning, !autoCullBusy, !photos.isEmpty, !scanning else { return }
+        guard !batchRunning, !autoCullBusy, !libraryPhotos.isEmpty, !scanning else { return }
         let token = CancellationToken()
         autoCullToken = token
         autoCullBusy = true
         autoCullProgress = 0
-        status = "自动挑图：正在分析 \(photos.count) 张照片（启发式 v1）…"
-        let items = photos
+        let items = libraryPhotos
+        status = "自动挑图：正在分析 \(items.count) 张照片（启发式 v1）…"
         autoCullQueue.async { [weak self] in
             var reports: [String: QualityReport] = [:]
             var unreadable = 0
@@ -1810,7 +2080,7 @@ final class AppModel: ObservableObject {
 
         let targetPhotos: [PhotoItem]
         if selectedIDs.count > 1 {
-            targetPhotos = photos.filter { selectedIDs.contains($0.id) }
+            targetPhotos = libraryPhotos.filter { selectedIDs.contains($0.id) }
         } else if let photo = selectedPhoto {
             targetPhotos = [photo]
         } else {
@@ -2045,12 +2315,13 @@ final class AppModel: ObservableObject {
         photos = merged
 
         status = added > 0
-            ? "联机拍摄：已接入 \(added) 张新照片 · 共 \(merged.count) 张"
-            : "联机拍摄：收到照片更新 · 共 \(merged.count) 张"
+            ? "联机拍摄：已接入 \(added) 张新照片 · 共 \(libraryPhotoCount) 张"
+            : "联机拍摄：收到照片更新 · 共 \(libraryPhotoCount) 张"
 
-        if tetheredConfig.autoSelectLatest, let latest = incoming.last {
+        if tetheredConfig.autoSelectLatest,
+           let latest = incoming.last(where: { !hiddenRelativePaths.contains($0.relativePath) }) {
             selectPhoto(latest)
-        } else if selectedID == nil, let first = merged.first {
+        } else if selectedID == nil, let first = firstNonTrashed(in: merged) {
             selectPhoto(first)
         }
     }
@@ -2128,18 +2399,20 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs a command that touches several properties as one undo step.
-    func performUndoableEdit(_ key: String, _ body: () -> Void) {
-        guard !undoSuppressed else { body(); return }
+    @discardableResult
+    func performUndoableEdit(_ key: String, _ body: () -> Void) -> Bool {
+        guard !undoSuppressed else { body(); return false }
         let previous = currentUndoSnapshot
         let now = Date()
         undoSuppressed = true
         body()
         undoSuppressed = false
         let after = currentUndoSnapshot
-        guard after != previous else { return }
+        guard after != previous else { return false }
         seedUndoBaseline(previous, at: now)
         undoHistory.push(after, key: key, at: now)
         refreshUndoAvailability()
+        return true
     }
 
     private func refreshUndoAvailability() {

@@ -1,6 +1,6 @@
 # 光屿 · Photo Atelier 开发交接文档
 
-**日期**：2026-11-23（本轮更新；上轮 2026-11-11 / 2026-11-05）
+**日期**：2026-12-08（本轮更新；上轮 2026-11-23 / 2026-11-11）
 **仓库**：`NanQiaoMi/PhotoAtelier`（GitHub 私有仓库，主分支 `main`）
 **适用对象**：后续接手的开发者 / AI Agent
 **目的**：记录各里程碑（P0→P3、R1–R7、CI 基建）做过的操作、修改、验证方式与坑，保证后续开发能独立复现与继续。
@@ -359,6 +359,14 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 ### 9.2 P1 / P2 / P3 里程碑达成状态
 
 > **状态**：🎉 **P1 全周期 100% 达成**（P0 ~ P1-I）、**P2-A…P2-Z 全部 26 批**（配方版本 v33）、**P3-A/B/C/D/E**、**人像自然度 R1–R7** 及 **GitHub Actions macOS CI** 均已合入 `main`；当前最新全量测试基线为 **817/817 全绿**（PR #7 远端 CI `macos-15` + Rosetta 实测 343.0s）。
+
+### 4.4 M4 工作流补齐（2026-12-08）
+
+- **G-04 回收站与轻项目化**：`LibraryTrash.swift`（软删除/30 天保留/墓碑）、`PhotoLibraryIndex.swift`（catalog 可选 `trash`/`project`）、`AppModel.swift`（隐藏过滤、恢复、清空、项目显示名）、`TrashPanel.swift`、`ContentView.swift`（右键移入/工具栏入口/项目重命名）。原图始终不动，过期与清空后以墓碑保持隐藏。
+- **G-05 导出模板**：`ExportTemplate.swift`（应用级 JSON、快速/自定、校验、原子写）、`ExportTemplatePanel.swift`、`ContentView.swift` 导出检查器接线。模板不进入配方，应用时保留目标 `recursive`。
+- **G-08 主题妆容**：`MakeupThemePresets.swift`（4 主题 + 插值/反查）、`MakeupThemePresetSupport.swift`（一步撤销）、`PortraitRetouchPanel.swift`（主题卡片与套用程度）。不新增配方字段。
+- **验证**：PhotoCore/PhotoAtelier 全量类型检查通过；临时行为探针 **22/22 PASS**；新增 27 项测试，当前分支测试总数 **893**（基线 866）。**未执行 `swift test`**，全量交远端 CI。
+- **延后**：G-06 液化背景线修复需要 v35 门禁，待 M3（v34，PR #24）合入后单独实现。
 
 ### 9.3 P2/P3 阶段进展与规划
 
