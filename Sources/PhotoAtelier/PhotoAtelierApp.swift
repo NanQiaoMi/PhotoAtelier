@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard AppModel.shared.batchRunning else { return .terminateNow }
+        guard AppModel.shared.batchRunning else { return confirmCatalogSaved() }
         let alert = NSAlert()
         alert.messageText = "批量处理仍在进行"
         alert.informativeText = "退出会停止尚未完成的照片，已导出的照片会保留。"
@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if alert.runModal() == .alertSecondButtonReturn {
             // The modal run loop can deliver batch completion before this choice.
             // With no work left, no further publisher event will finish a deferred quit.
-            guard AppModel.shared.batchRunning else { return .terminateNow }
+            guard AppModel.shared.batchRunning else { return confirmCatalogSaved() }
             terminationPending = true
             AppModel.shared.cancelBatch()
             return .terminateLater
@@ -44,7 +44,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func finishTerminationIfNeeded() {
-        if terminationPending { NSApp.reply(toApplicationShouldTerminate: true) }
+        guard terminationPending else { return }
+        terminationPending = false
+        NSApp.reply(toApplicationShouldTerminate: confirmCatalogSaved() == .terminateNow)
+    }
+
+    /// Edits are debounced; write the last ones before quitting, and let the user
+    /// stay in the app if that fails.
+    private func confirmCatalogSaved() -> NSApplication.TerminateReply {
+        guard let error = AppModel.shared.flushCatalog() else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "最近的评级与调整尚未保存"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "返回应用"); alert.addButton(withTitle: "放弃并退出")
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 }
 

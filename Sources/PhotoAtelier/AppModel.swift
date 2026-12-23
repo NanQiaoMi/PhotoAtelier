@@ -71,7 +71,13 @@ struct PortraitFaceStatus: Equatable {
 }
 
 final class AppModel: ObservableObject {
-    static let shared = AppModel()
+    static let shared = AppModel(catalogDirectory: selfTestCatalogDirectory())
+    /// Self-tests need a known starting state: never read or write the user's catalogs.
+    private static func selfTestCatalogDirectory() -> URL? {
+        guard CommandLine.arguments.contains(where: { $0.hasSuffix("self-test") }) else { return nil }
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhotoAtelier-self-test-\(UUID().uuidString)", isDirectory: true)
+    }
     /// Enabled only by `ATELIER_PROFILE=1`; see `ProcessingProfiler`.
     private static let previewProfilerLog = Logger(subsystem: "com.photoatelier.app",
                                                    category: "preview-timeline")
@@ -82,12 +88,19 @@ final class AppModel: ObservableObject {
     @Published var selectedIDs: Set<String> = []
 
     // P1-D: Persistent non-destructive attribute library & pinned reference storage
-    let libraryIndex = PhotoLibraryIndex()
+    let libraryIndex: PhotoLibraryIndex
     let referencePinStorage = ReferencePinStorage()
     @Published var isReferencePinned: Bool = false
     private(set) var lastReferenceColorURL: URL?
-    private var currentCatalog: FolderCatalog?
-    private var catalogSaveWorkItem: DispatchWorkItem?
+    private lazy var catalogSaver = CatalogSaveCoordinator(index: libraryIndex) { [weak self] outcome in
+        DispatchQueue.main.async { self?.reportCatalogOutcome(outcome) }
+    }
+    /// Set when a catalog exists but cannot be read. Saving is blocked for that
+    /// folder, otherwise blank attributes would replace the unread ones.
+    private var unreadableCatalogRoot: URL?
+    private var catalogSaveErrorShown = false
+    /// True while a stored version is copied into the live editor state.
+    private var loadingVersion = false
 
     // P1-C culling session state: ratings/rejections/quality reports live on
     // `PhotoItem` and are deliberately never written to recipes or disk.
@@ -101,11 +114,7 @@ final class AppModel: ObservableObject {
         didSet {
             refreshNativeInspection()
             recordUndoAdjustmentChange(from: oldValue)
-            if let currentID = selectedID, let idx = photos.firstIndex(where: { $0.id == currentID }) {
-                photos[idx].adjustments = adjustments
-                photos[idx].lutIdentifier = selectedLUT
-                saveCatalogDebounced()
-            }
+            persistLiveVersion()
         }
     }
 
@@ -149,6 +158,7 @@ final class AppModel: ObservableObject {
         didSet {
             refreshNativeInspection()
             recordUndoLookChange(previousLUT: oldValue)
+            if oldValue != selectedLUT { persistLiveVersion() }
         }
     }
     /// Undo/redo availability for the menu; the snapshot stack stays private.
@@ -391,7 +401,8 @@ final class AppModel: ObservableObject {
             .appendingPathComponent("PhotoAtelier", isDirectory: true)
     }
 
-    init(libraryRoot: URL? = nil, preferences: UserDefaults = .standard) {
+    init(libraryRoot: URL? = nil, preferences: UserDefaults = .standard, catalogDirectory: URL? = nil) {
+        self.libraryIndex = PhotoLibraryIndex(storageDirectory: catalogDirectory)
         self.libraryRootOverride = libraryRoot
         self.preferences = preferences
         self.rememberedSpaces = preferences.dictionary(forKey: "lutColorSpaces") as? [String: String] ?? [:]
@@ -479,6 +490,7 @@ final class AppModel: ObservableObject {
     /// `loadFolder` so a multi-select import can replace the library without a full
     /// folder rescan; the reset sequence itself is unchanged.
     private func prepareLibraryTransition() {
+        flushCatalog()
         // A different library starts a new editing session: snapshots captured
         // for the previous photos must not be undone onto the new selection.
         resetUndoHistory()
@@ -529,7 +541,6 @@ final class AppModel: ObservableObject {
         status = "正在导入所选项目…"
         let recursive = exportSettings.recursive
         let currentRoot = inputRoot
-        let existing = photos
         scanQueue.async { [weak self] in
             guard let self = self else { return }
             var directoryURLs: [URL] = []
@@ -588,9 +599,9 @@ final class AppModel: ObservableObject {
                     // `relativePath` (used for batch output naming) stays stable.
                     let libraryRoot = currentRoot ?? root
                     let incoming = PhotoSelection.items(fileURLs: importedURLs, root: libraryRoot)
-                    var merged = PhotoSelection.merge(existing: existing, incoming: incoming)
+                    var merged = PhotoSelection.merge(existing: self.photos, incoming: incoming)
                     self.restoreCatalogAttributes(for: &merged, root: libraryRoot)
-                    let added = merged.count - existing.count
+                    let added = merged.count - self.photos.count
                     self.photos = merged
                     self.status = added > 0
                         ? "已追加 \(added) 张照片 · 共 \(merged.count) 张 · 原图保持不变"
@@ -604,6 +615,7 @@ final class AppModel: ObservableObject {
                     self.photos = incoming
                     self.selectedID = incoming.first?.id
                     self.selectedIDs = incoming.first.map { [$0.id] } ?? []
+                    self.loadActiveVersion()
                     self.beforeImage = nil; self.afterImage = nil; self.thumbnails = [:]
                     self.status = incoming.isEmpty
                         ? "所选项目中没有被支持的照片。"
@@ -630,8 +642,19 @@ final class AppModel: ObservableObject {
     // MARK: - P1-D Library Persistence (Non-destructive attribute catalog)
 
     func restoreCatalogAttributes(for items: inout [PhotoItem], root: URL) {
-        let catalog = libraryIndex.loadCatalog(forRoot: root)
-        currentCatalog = catalog
+        // Edits still waiting for the debounce must reach disk before it is re-read.
+        flushCatalog()
+        let catalog: FolderCatalog
+        do {
+            let loaded = try libraryIndex.loadCatalogPreservingCorruption(forRoot: root)
+            catalog = loaded.catalog
+            unreadableCatalogRoot = nil
+            if let backup = loaded.corruptBackup { reportCorruptCatalog(backup) }
+        } catch {
+            unreadableCatalogRoot = root.standardizedFileURL
+            errorMessage = "无法读取此文件夹已保存的评级与调整，本次修改不会写入，以免覆盖原有记录。请检查磁盘权限后重新打开文件夹。\n\(error.localizedDescription)"
+            return
+        }
         for i in items.indices {
             let rel = PhotoLibraryIndex.relativePath(of: items[i].url, relativeTo: root)
             if let rec = catalog.records[rel] {
@@ -649,29 +672,60 @@ final class AppModel: ObservableObject {
     }
 
     func saveCatalogDebounced() {
-        catalogSaveWorkItem?.cancel()
-        guard let root = inputRoot else { return }
-        let currentPhotos = photos
-        let item = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            var catalog = self.currentCatalog ?? self.libraryIndex.loadCatalog(forRoot: root)
-            for photo in currentPhotos {
-                self.libraryIndex.updateRecord(in: &catalog, for: photo.url, relativeTo: root) { rec in
-                    rec.rating = photo.rating
-                    rec.isRejected = photo.isRejected
-                    rec.qualityReport = photo.qualityReport
-                    rec.adjustments = photo.adjustments
-                    rec.lutIdentifier = photo.lutIdentifier
-                    rec.virtualCopies = photo.virtualCopies
-                }
-            }
-            try? self.libraryIndex.saveCatalog(catalog, forRoot: root)
-            DispatchQueue.main.async {
-                self.currentCatalog = catalog
-            }
+        guard let root = inputRoot, root.standardizedFileURL != unreadableCatalogRoot else { return }
+        catalogSaver.schedule(photos: photos, root: root)
+    }
+
+    /// Writes any pending catalog save immediately. Returns the error, if it failed.
+    @discardableResult
+    func flushCatalog() -> Error? {
+        guard let outcome = catalogSaver.flush() else { return nil }
+        reportCatalogOutcome(outcome)
+        if case .failure(let error) = outcome.result { return error }
+        return nil
+    }
+
+    private func reportCatalogOutcome(_ outcome: CatalogSaveCoordinator.Outcome) {
+        switch outcome.result {
+        case .success(let backup):
+            catalogSaveErrorShown = false
+            if let backup { reportCorruptCatalog(backup) }
+        case .failure(let error):
+            status = "评级与调整保存失败：\(error.localizedDescription)"
+            // Every slider tick schedules a save; one alert per failure streak is enough.
+            if !catalogSaveErrorShown { errorMessage = status }
+            catalogSaveErrorShown = true
         }
-        catalogSaveWorkItem = item
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    private func reportCorruptCatalog(_ backup: URL) {
+        errorMessage = "此文件夹的评级与调整记录已损坏，无法读取。原文件已备份，没有被覆盖：\n\(backup.path)"
+    }
+
+    /// Writes the live editor state to the version being edited (master or copy).
+    private func persistLiveVersion() {
+        guard !loadingVersion, let selectedID,
+              let index = photos.firstIndex(where: { $0.id == selectedID }) else { return }
+        photos[index].storeActiveVersion(adjustments: adjustments, lutIdentifier: selectedLUT)
+        saveCatalogDebounced()
+    }
+
+    /// Loads the selected photo's active version into the editor without recording
+    /// undo steps or writing half-loaded state back. A photo without its own
+    /// adjustments keeps the current folder recipe.
+    private func loadActiveVersion() {
+        guard let photo = selectedPhoto, let stored = photo.effectiveAdjustments else { return }
+        let wasSuppressed = undoSuppressed
+        undoSuppressed = true
+        loadingVersion = true
+        adjustments = stored
+        if photo.activeCopy != nil {
+            selectedLUT = photo.effectiveLUTIdentifier ?? "none"
+        } else if let lut = photo.lutIdentifier {
+            selectedLUT = lut
+        }
+        loadingVersion = false
+        undoSuppressed = wasSuppressed
     }
 
     func reloadFolder() {
@@ -693,11 +747,17 @@ final class AppModel: ObservableObject {
                 case .success(let items):
                     var restoredItems = items
                     self.restoreCatalogAttributes(for: &restoredItems, root: root)
+                    // The active version is session state; a rescan must not reset it.
+                    let activeCopies = self.photos.reduce(into: [String: UUID]()) { $0[$1.id] = $1.activeCopyID }
+                    for i in restoredItems.indices {
+                        restoredItems[i].activeCopyID = activeCopies[restoredItems[i].id]
+                    }
                     self.photos = restoredItems
                     if !restoredItems.contains(where: { $0.id == self.selectedID }) {
                         self.selectedID = restoredItems.first?.id
                     }
                     self.selectedIDs = self.selectedID.map { [$0] } ?? []
+                    self.loadActiveVersion()
                     self.status = restoredItems.isEmpty ? "此文件夹中没有支持的照片。" : "已载入 \(restoredItems.count) 张照片 · 原图保持不变"
                     self.requestPreview(immediate: true)
                 case .failure(let error): self.present(error)
@@ -896,16 +956,7 @@ final class AppModel: ObservableObject {
         guard selectedID != photo.id else { return }
 
         // Save current adjustments for outgoing photo
-        if let currentID = selectedID, let idx = photos.firstIndex(where: { $0.id == currentID }) {
-            if let activeCopyID = photos[idx].activeCopyID,
-               let copyIdx = photos[idx].virtualCopies.firstIndex(where: { $0.id == activeCopyID }) {
-                photos[idx].virtualCopies[copyIdx].adjustments = adjustments
-                photos[idx].virtualCopies[copyIdx].lutIdentifier = selectedLUT
-            } else {
-                photos[idx].adjustments = adjustments
-                photos[idx].lutIdentifier = selectedLUT
-            }
-        }
+        persistLiveVersion()
 
         nativeInspection.cancel()
         nativeInspectionRegion.center = .init(x: 0.5, y: 0.5)
@@ -921,17 +972,7 @@ final class AppModel: ObservableObject {
         selectedID = photo.id
 
         // Load incoming photo's active virtual copy or custom adjustments without dirtying undo history
-        undoSuppressed = true
-        if let activeCopy = photo.activeCopy {
-            adjustments = activeCopy.adjustments
-            selectedLUT = activeCopy.lutIdentifier ?? "none"
-        } else if let custom = photo.adjustments {
-            adjustments = custom
-            if let customLUT = photo.lutIdentifier {
-                selectedLUT = customLUT
-            }
-        }
-        undoSuppressed = false
+        loadActiveVersion()
 
         beforeImage = nil; afterImage = nil
         regionalSuggestions = []
@@ -1581,8 +1622,8 @@ final class AppModel: ObservableObject {
         performUndoableEdit("adjustments.sync") {
             for id in targetIDs {
                 if let idx = photos.firstIndex(where: { $0.id == id }) {
-                    let current = photos[idx].adjustments ?? adjustments
-                    var targetLUT = photos[idx].lutIdentifier ?? selectedLUT
+                    let current = photos[idx].effectiveAdjustments ?? adjustments
+                    var targetLUT = photos[idx].effectiveLUTIdentifier ?? selectedLUT
                     let merged = AdjustmentSyncEngine.merge(
                         source: source,
                         into: current,
@@ -1590,20 +1631,14 @@ final class AppModel: ObservableObject {
                         sourceLUT: sourceLUT,
                         targetLUT: &targetLUT
                     )
-                    photos[idx].adjustments = merged
-                    photos[idx].lutIdentifier = targetLUT
+                    photos[idx].storeActiveVersion(adjustments: merged, lutIdentifier: targetLUT)
                     thumbnails.removeValue(forKey: id)
                 }
             }
 
             // If currently displayed photo is in the synced targets, update live active adjustments
-            if let currentID = selectedID, targetIDs.contains(currentID), let currentPhoto = photos.first(where: { $0.id == currentID }) {
-                if let newAdjustments = currentPhoto.adjustments {
-                    adjustments = newAdjustments
-                }
-                if let newLUT = currentPhoto.lutIdentifier {
-                    selectedLUT = newLUT
-                }
+            if let currentID = selectedID, targetIDs.contains(currentID) {
+                loadActiveVersion()
                 requestPreview(immediate: true)
             }
         }
@@ -1629,6 +1664,14 @@ final class AppModel: ObservableObject {
         } else {
             baseAdjustments = photos[idx].effectiveAdjustments ?? adjustments
             baseLUT = photos[idx].effectiveLUTIdentifier ?? selectedLUT
+        }
+
+        // The version being left keeps its own edits, even if it had none stored yet.
+        if targetID == selectedID {
+            persistLiveVersion()
+        } else if photos[idx].adjustments == nil {
+            photos[idx].adjustments = baseAdjustments
+            photos[idx].lutIdentifier = baseLUT
         }
 
         let copyCount = photos[idx].virtualCopies.count
@@ -1661,36 +1704,14 @@ final class AppModel: ObservableObject {
         guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }) else { return }
 
         // If target photo is currently selected, persist current live adjustments back to its previous version
-        if targetID == selectedID {
-            if let activeID = photos[idx].activeCopyID,
-               let copyIdx = photos[idx].virtualCopies.firstIndex(where: { $0.id == activeID }) {
-                photos[idx].virtualCopies[copyIdx].adjustments = adjustments
-                photos[idx].virtualCopies[copyIdx].lutIdentifier = selectedLUT
-            } else {
-                photos[idx].adjustments = adjustments
-                photos[idx].lutIdentifier = selectedLUT
-            }
-        }
+        if targetID == selectedID { persistLiveVersion() }
 
         photos[idx].activeCopyID = copyID
         thumbnails.removeValue(forKey: targetID)
 
         if targetID == selectedID {
-            undoSuppressed = true
-            if let copyID, let copy = photos[idx].virtualCopies.first(where: { $0.id == copyID }) {
-                adjustments = copy.adjustments
-                selectedLUT = copy.lutIdentifier ?? "none"
-                status = "已切换至虚拟副本：\(copy.name)"
-            } else {
-                if let master = photos[idx].adjustments {
-                    adjustments = master
-                }
-                if let masterLUT = photos[idx].lutIdentifier {
-                    selectedLUT = masterLUT
-                }
-                status = "已切换至原图主版本"
-            }
-            undoSuppressed = false
+            loadActiveVersion()
+            status = photos[idx].activeCopy.map { "已切换至虚拟副本：\($0.name)" } ?? "已切换至原图主版本"
             requestPreview(immediate: true)
         }
 
@@ -1701,8 +1722,9 @@ final class AppModel: ObservableObject {
     @discardableResult
     func duplicateVirtualCopy(_ copyID: UUID, for photoID: String? = nil) -> VirtualCopy? {
         let targetID = photoID ?? selectedID
-        guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }),
-              let sourceCopy = photos[idx].virtualCopies.first(where: { $0.id == copyID }) else { return nil }
+        guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }) else { return nil }
+        if targetID == selectedID { persistLiveVersion() }
+        guard let sourceCopy = photos[idx].virtualCopies.first(where: { $0.id == copyID }) else { return nil }
 
         let newName = "\(sourceCopy.name) 副本"
         let branchedCopy = VirtualCopy(
@@ -1722,10 +1744,7 @@ final class AppModel: ObservableObject {
         saveCatalogDebounced()
         status = "已复制虚拟副本：\(branchedCopy.name)"
         if targetID == selectedID {
-            undoSuppressed = true
-            adjustments = branchedCopy.adjustments
-            selectedLUT = branchedCopy.lutIdentifier ?? "none"
-            undoSuppressed = false
+            loadActiveVersion()
             requestPreview(immediate: true)
         }
         return branchedCopy
@@ -1764,14 +1783,7 @@ final class AppModel: ObservableObject {
         }
 
         if targetID == selectedID, photos[idx].activeCopyID == nil {
-            undoSuppressed = true
-            if let master = photos[idx].adjustments {
-                adjustments = master
-            }
-            if let masterLUT = photos[idx].lutIdentifier {
-                selectedLUT = masterLUT
-            }
-            undoSuppressed = false
+            loadActiveVersion()
             requestPreview(immediate: true)
         }
 
