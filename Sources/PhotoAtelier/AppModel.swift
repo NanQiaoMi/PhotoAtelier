@@ -162,9 +162,12 @@ final class AppModel: ObservableObject {
             if oldValue != selectedLUT { persistLiveVersion() }
         }
     }
-    /// Undo/redo availability for the menu; the snapshot stack stays private.
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
+    /// What the next undo/redo affects, for menu and toolbar; nil if there is nothing.
+    /// ⌘Z may revert one step or a whole batch, so the user has to see which.
+    @Published private(set) var undoTitle: String?
+    @Published private(set) var redoTitle: String?
+    var canUndo: Bool { undoTitle != nil }
+    var canRedo: Bool { redoTitle != nil }
     @Published var showNativeInspection = false
     @Published private(set) var nativeInspectionRegion = NativeInspectionRegion()
     let nativeInspection: NativeInspectionController
@@ -172,7 +175,7 @@ final class AppModel: ObservableObject {
     @Published var afterImage: NSImage?
     @Published var comparisonMode: ComparisonMode = .original
     @Published var showRenameCopyAlert: Bool = false
-    @Published var renameCopyID: UUID? = nil
+    private var renameTarget: PhotoVersionID?
     @Published var renameCopyNewName: String = ""
 
     var comparisonLeftTitle: String {
@@ -300,7 +303,7 @@ final class AppModel: ObservableObject {
     private var analysisGeneration = UUID()
     private var analysisBaseline = AdjustmentSettings()
     /// Parameter snapshots only: bounded, cheap to restore, never pixels.
-    private var undoHistory = UndoHistory()
+    private var undoHistory = VersionedUndoHistory()
     /// Set while the model itself changes editing state (undo/redo, per-photo
     /// automatic resolution, multi-property commands) so those writes never
     /// enter the user's undo history.
@@ -746,6 +749,7 @@ final class AppModel: ObservableObject {
     /// undo steps or writing half-loaded state back. A photo without its own
     /// adjustments keeps the current folder recipe.
     private func loadActiveVersion() {
+        defer { refreshUndoAvailability() }
         guard let photo = selectedPhoto, let stored = photo.effectiveAdjustments else { return }
         let wasSuppressed = undoSuppressed
         undoSuppressed = true
@@ -1641,7 +1645,8 @@ final class AppModel: ObservableObject {
         syncAdjustments(source: source, sourceLUT: copiedLUT, targetIDs: targetIDs, options: options, actionTitle: "粘贴调整参数")
     }
 
-    /// Synchronizes source adjustments into multiple target photos with granular options and a single undo step.
+    /// Synchronizes source adjustments into multiple target photos with granular options.
+    /// ⌘Z right afterwards restores all of them; later, each photo undoes its own step.
     func syncAdjustments(
         source: AdjustmentSettings,
         sourceLUT: String?,
@@ -1651,28 +1656,41 @@ final class AppModel: ObservableObject {
     ) {
         guard !targetIDs.isEmpty else { return }
 
-        performUndoableEdit("adjustments.sync") {
-            for id in targetIDs {
-                if let idx = photos.firstIndex(where: { $0.id == id }) {
-                    let current = photos[idx].effectiveAdjustments ?? adjustments
-                    var targetLUT = photos[idx].effectiveLUTIdentifier ?? selectedLUT
-                    let merged = AdjustmentSyncEngine.merge(
-                        source: source,
-                        into: current,
-                        options: options,
-                        sourceLUT: sourceLUT,
-                        targetLUT: &targetLUT
-                    )
-                    photos[idx].storeActiveVersion(adjustments: merged, lutIdentifier: targetLUT)
-                    thumbnails.removeValue(forKey: id)
-                }
-            }
+        let targets = Set(targetIDs)
+        let selectedIsTarget = selectedID.map(targets.contains) ?? false
+        if selectedIsTarget { persistLiveVersion() }
+        // Collected in a copy, so that the library is published once and not per photo.
+        var updated = photos
+        var synced: [VersionedUndoHistory.SyncedVersion] = []
+        for idx in updated.indices where targets.contains(updated[idx].id) {
+            let before = updated[idx].activeStoredEdits
+            let current = before.adjustments ?? adjustments
+            let currentLUT = before.lutIdentifier ?? selectedLUT
+            var targetLUT = currentLUT
+            let merged = AdjustmentSyncEngine.merge(
+                source: source,
+                into: current,
+                options: options,
+                sourceLUT: sourceLUT,
+                targetLUT: &targetLUT
+            )
+            updated[idx].storeActiveVersion(adjustments: merged, lutIdentifier: targetLUT)
+            let after = updated[idx].activeStoredEdits
+            guard before != after else { continue }
+            synced.append(.init(
+                change: .init(version: updated[idx].activeVersionID, before: before, after: after),
+                base: undoSnapshot(current, lutID: currentLUT),
+                result: undoSnapshot(merged, lutID: targetLUT)))
+        }
+        photos = updated
+        thumbnails = thumbnails.filter { !targets.contains($0.key) }
+        undoHistory.recordSync(synced, from: currentVersionID, at: Date())
+        refreshUndoAvailability()
 
-            // If currently displayed photo is in the synced targets, update live active adjustments
-            if let currentID = selectedID, targetIDs.contains(currentID) {
-                loadActiveVersion()
-                requestPreview(immediate: true)
-            }
+        // If currently displayed photo is in the synced targets, update live active adjustments
+        if selectedIsTarget {
+            loadActiveVersion()
+            requestPreview(immediate: true)
         }
 
         saveCatalogDebounced()
@@ -1710,11 +1728,10 @@ final class AppModel: ObservableObject {
             createdAt: Date()
         )
 
-        performUndoableEdit("virtualCopy.create") {
-            photos[idx].virtualCopies.append(newCopy)
-            photos[idx].activeCopyID = newCopy.id
-            thumbnails.removeValue(forKey: targetID)
-        }
+        photos[idx].virtualCopies.append(newCopy)
+        photos[idx].activeCopyID = newCopy.id
+        thumbnails.removeValue(forKey: targetID)
+        refreshUndoAvailability()
 
         saveCatalogDebounced()
         status = "已创建虚拟副本：\(newCopy.name)"
@@ -1760,11 +1777,9 @@ final class AppModel: ObservableObject {
             createdAt: Date()
         )
 
-        performUndoableEdit("virtualCopy.duplicate") {
-            photos[idx].virtualCopies.append(branchedCopy)
-            photos[idx].activeCopyID = branchedCopy.id
-            thumbnails.removeValue(forKey: targetID)
-        }
+        photos[idx].virtualCopies.append(branchedCopy)
+        photos[idx].activeCopyID = branchedCopy.id
+        thumbnails.removeValue(forKey: targetID)
 
         saveCatalogDebounced()
         status = "已复制虚拟副本：\(branchedCopy.name)"
@@ -1784,49 +1799,46 @@ final class AppModel: ObservableObject {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        performUndoableEdit("virtualCopy.rename") {
-            photos[idx].virtualCopies[copyIdx].name = trimmed
-        }
+        photos[idx].virtualCopies[copyIdx].name = trimmed
         saveCatalogDebounced()
         status = "已重命名副本为：\(trimmed)"
     }
 
-    /// Deletes a virtual copy with full undo support.
+    /// Deletes a virtual copy. ⌘Z right afterwards brings it back with its edits.
     func deleteVirtualCopy(_ copyID: UUID, for photoID: String? = nil) {
         let targetID = photoID ?? selectedID
         guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }),
               let copyIdx = photos[idx].virtualCopies.firstIndex(where: { $0.id == copyID }) else { return }
 
-        let deletedName = photos[idx].virtualCopies[copyIdx].name
+        let wasActive = photos[idx].activeCopyID == copyID
+        let deleted = photos[idx].virtualCopies.remove(at: copyIdx)
+        if wasActive { photos[idx].activeCopyID = nil }
+        thumbnails.removeValue(forKey: targetID)
+        undoHistory.recordDeletion(of: deleted, at: copyIdx, wasActive: wasActive,
+                                   photoID: targetID, from: currentVersionID)
+        refreshUndoAvailability()
 
-        performUndoableEdit("virtualCopy.delete") {
-            photos[idx].virtualCopies.remove(at: copyIdx)
-            if photos[idx].activeCopyID == copyID {
-                photos[idx].activeCopyID = nil
-            }
-            thumbnails.removeValue(forKey: targetID)
-        }
-
-        if targetID == selectedID, photos[idx].activeCopyID == nil {
+        if targetID == selectedID, wasActive {
             loadActiveVersion()
             requestPreview(immediate: true)
         }
 
         saveCatalogDebounced()
-        status = "已删除虚拟副本：\(deletedName)"
+        status = "已删除虚拟副本：\(deleted.name)；可立即按 ⌘Z 找回。"
     }
 
-    func promptRenameActiveVirtualCopy() {
-        guard let copy = selectedPhoto?.activeCopy else { return }
-        renameCopyID = copy.id
+    func promptRenameActiveVirtualCopy(for photoID: String? = nil) {
+        guard let photo = photos.first(where: { $0.id == photoID ?? selectedID }),
+              let copy = photo.activeCopy else { return }
+        renameTarget = photo.activeVersionID
         renameCopyNewName = copy.name
         showRenameCopyAlert = true
     }
 
     func confirmRenameActiveVirtualCopy() {
-        guard let id = renameCopyID else { return }
-        renameVirtualCopy(id, newName: renameCopyNewName)
-        renameCopyID = nil
+        guard let target = renameTarget, let copyID = target.copyID else { return }
+        renameVirtualCopy(copyID, newName: renameCopyNewName, for: target.photoID)
+        renameTarget = nil
         renameCopyNewName = ""
     }
 
@@ -2126,62 +2138,48 @@ final class AppModel: ObservableObject {
 
     // MARK: - Undo / redo
 
-    private func undoSnapshot(adjustments: AdjustmentSettings, lutID: String,
-                              automaticRecipe: AutomaticBatchRecipe?,
-                              sceneIntent: PhotoSceneIntent) -> UndoSnapshot {
+    private func undoSnapshot(_ adjustments: AdjustmentSettings, lutID: String) -> UndoSnapshot {
         UndoSnapshot(adjustments: adjustments, lutID: lutID,
                      lutColorSpace: adjustments.lutColorSpace,
                      automaticRecipe: automaticRecipe, sceneIntent: sceneIntent)
     }
 
-    private var currentUndoSnapshot: UndoSnapshot {
-        undoSnapshot(adjustments: adjustments, lutID: selectedLUT,
-                     automaticRecipe: automaticRecipe, sceneIntent: sceneIntent)
-    }
+    private var currentUndoSnapshot: UndoSnapshot { undoSnapshot(adjustments, lutID: selectedLUT) }
 
-    /// Seeds the pre-edit state so the first ⌘Z returns to it.
-    private func seedUndoBaseline(_ snapshot: UndoSnapshot, at date: Date) {
-        guard undoHistory.isEmpty else { return }
-        undoHistory.push(snapshot, key: UndoHistory.initialKey, at: date)
+    /// Undo steps belong to the version on screen; each photo and copy has its own.
+    private var currentVersionID: PhotoVersionID? { selectedPhoto?.activeVersionID }
+
+    private func recordUndoStep(from base: UndoSnapshot, key: String) {
+        undoHistory.record(currentVersionID, from: base, to: currentUndoSnapshot, key: key, at: Date())
+        refreshUndoAvailability()
     }
 
     private func recordUndoAdjustmentChange(from previous: AdjustmentSettings) {
         guard !undoSuppressed else { return }
         guard let key = adjustments.undoEditKey(comparedTo: previous) else { return }
-        let now = Date()
-        seedUndoBaseline(undoSnapshot(adjustments: previous, lutID: selectedLUT,
-                                      automaticRecipe: automaticRecipe, sceneIntent: sceneIntent), at: now)
-        undoHistory.push(currentUndoSnapshot, key: key, at: now)
-        refreshUndoAvailability()
+        recordUndoStep(from: undoSnapshot(previous, lutID: selectedLUT), key: key)
     }
 
     private func recordUndoLookChange(previousLUT: String) {
         guard !undoSuppressed, previousLUT != selectedLUT else { return }
-        let now = Date()
-        seedUndoBaseline(undoSnapshot(adjustments: adjustments, lutID: previousLUT,
-                                      automaticRecipe: automaticRecipe, sceneIntent: sceneIntent), at: now)
-        undoHistory.push(currentUndoSnapshot, key: "look.lutIdentifier", at: now)
-        refreshUndoAvailability()
+        recordUndoStep(from: undoSnapshot(adjustments, lutID: previousLUT), key: "look.lutIdentifier")
     }
 
     /// Runs a command that touches several properties as one undo step.
     func performUndoableEdit(_ key: String, _ body: () -> Void) {
         guard !undoSuppressed else { body(); return }
         let previous = currentUndoSnapshot
-        let now = Date()
         undoSuppressed = true
         body()
         undoSuppressed = false
-        let after = currentUndoSnapshot
-        guard after != previous else { return }
-        seedUndoBaseline(previous, at: now)
-        undoHistory.push(after, key: key, at: now)
-        refreshUndoAvailability()
+        recordUndoStep(from: previous, key: key)
     }
 
     private func refreshUndoAvailability() {
-        canUndo = undoHistory.canUndo
-        canRedo = undoHistory.canRedo
+        let version = currentVersionID
+        let undo = undoHistory.undoTitle(for: version), redo = undoHistory.redoTitle(for: version)
+        if undoTitle != undo { undoTitle = undo }
+        if redoTitle != redo { redoTitle = redo }
     }
 
     private func resetUndoHistory() {
@@ -2192,15 +2190,21 @@ final class AppModel: ObservableObject {
     /// Restores one snapshot as a whole. It must not record a new step and must not
     /// leave an automatic baseline from a different state in place, so analysis is
     /// re-run instead of showing proposals measured against the old baseline.
-    private func restoreUndoSnapshot(_ snapshot: UndoSnapshot) {
+    private func restoreUndoSnapshot(_ snapshot: UndoSnapshot, leaving source: UndoSnapshot) {
         undoSuppressed = true
         if adjustments != snapshot.adjustments { adjustments = snapshot.adjustments }
         let lutID = lutOptions.contains { $0.id == snapshot.lutID } ? snapshot.lutID : "none"
         if selectedLUT != lutID { selectedLUT = lutID }
-        if automaticRecipe != snapshot.automaticRecipe { automaticRecipe = snapshot.automaticRecipe }
-        if sceneIntent != snapshot.sceneIntent { sceneIntent = snapshot.sceneIntent }
+        let automatic = snapshot.automaticRecipe(leaving: source, live: automaticRecipe)
+        if automaticRecipe != automatic { automaticRecipe = automatic }
+        // Shared by all photos as well: only a step that changed it may restore it.
+        if source.sceneIntent != snapshot.sceneIntent { sceneIntent = snapshot.sceneIntent }
         undoSuppressed = false
-        reconcileReferenceColorSource(restoredProfile: snapshot.adjustments.referenceColor?.profile,
+        finishHistoryRestore()
+    }
+
+    private func finishHistoryRestore() {
+        reconcileReferenceColorSource(restoredProfile: adjustments.referenceColor?.profile,
                                       label: "profile（历史恢复）")
         if let selected = selectedMask, !adjustments.masks.contains(where: { $0.id == selected }) {
             selectedMask = adjustments.masks.last?.id
@@ -2213,28 +2217,57 @@ final class AppModel: ObservableObject {
 
     func undo() {
         guard !batchRunning else { return }
-        guard let snapshot = undoHistory.undo() else { return }
-        restoreUndoSnapshot(snapshot)
-        status = "已撤销上一步编辑。"
+        restore(undoHistory.undo(currentVersionID), undoing: true)
     }
 
     func redo() {
         guard !batchRunning else { return }
-        guard let snapshot = undoHistory.redo() else { return }
-        restoreUndoSnapshot(snapshot)
-        status = "已重做上一步编辑。"
+        restore(undoHistory.redo(currentVersionID), undoing: false)
+    }
+
+    private func restore(_ step: VersionedUndoHistory.Step?, undoing: Bool) {
+        let verb = undoing ? "已撤销" : "已重做"
+        switch step {
+        case .snapshot(let source, let target):
+            restoreUndoSnapshot(target, leaving: source)
+            status = "\(verb)上一步编辑。"
+        case .library(let edit):
+            restoreLibraryEdit(edit, undoing: undoing)
+            status = "\(verb)\(edit.title)。"
+        case nil:
+            break
+        }
+    }
+
+    /// Undoes or redoes an edit that is not limited to the version on screen.
+    private func restoreLibraryEdit(_ edit: LibraryEdit, undoing: Bool) {
+        edit.apply(to: &photos, undoing: undoing)
+        let affected = edit.photoIDs
+        thumbnails = thumbnails.filter { !affected.contains($0.key) }
+        // Bringing back or removing the active copy changes the version on screen.
+        undoHistory.followLibraryEdit(to: currentVersionID)
+        if let selectedID, affected.contains(selectedID) {
+            cancelLiquifyStroke()
+            cancelRepairStroke()
+            loadActiveVersion()
+            finishHistoryRestore()
+        } else {
+            refreshUndoAvailability()
+        }
+        saveCatalogDebounced()
     }
 
     // MARK: - History stack inspection and jumping (P1-D)
 
-    var historyEntries: [UndoHistory.Entry] { undoHistory.entries }
-    var currentHistoryIndex: Int { undoHistory.currentIndex }
+    var historyEntries: [UndoHistory.Entry] { undoHistory.entries(for: currentVersionID) }
+    var currentHistoryIndex: Int { undoHistory.currentIndex(for: currentVersionID) }
 
     func jumpToHistory(at index: Int) {
         guard !batchRunning else { return }
-        guard let snapshot = undoHistory.jumpTo(index: index) else { return }
-        restoreUndoSnapshot(snapshot)
-        let title = undoHistory.entries.indices.contains(index) ? undoHistory.entries[index].title : "历史记录"
+        guard case .snapshot(let source, let target)? = undoHistory.jump(currentVersionID, to: index) else { return }
+        restoreUndoSnapshot(target, leaving: source)
+        let entries = historyEntries
+        let title = entries.indices.contains(index) ? entries[index].title : "历史记录"
         status = "已跳转至历史记录：\(title)。"
     }
 
@@ -2833,15 +2866,7 @@ final class AppModel: ObservableObject {
         settings.strokes.append(stroke)
         adjustments.liquify = settings.isNeutral ? nil : settings
         undoSuppressed = false
-        if let base = liquifyStrokeUndoBase {
-            let now = Date()
-            let after = currentUndoSnapshot
-            if after != base {
-                seedUndoBaseline(base, at: now)
-                undoHistory.push(after, key: "liquify.stroke", at: now)
-                refreshUndoAvailability()
-            }
-        }
+        if let base = liquifyStrokeUndoBase { recordUndoStep(from: base, key: "liquify.stroke") }
         status = "已添加 1 笔\(stroke.mode.title)液化笔迹（共 \(liquifySettings.strokes.count) 笔）；可 ⌘Z 撤销整笔。"
         // The adjustments change above triggers ContentView's single debounced
         // preview request; requesting an immediate one here would cancel it and
@@ -3745,15 +3770,7 @@ final class AppModel: ObservableObject {
         settings.strokes.append(stroke)
         adjustments.repairBrush = settings.isNeutral ? nil : settings
         undoSuppressed = false
-        if let base = repairStrokeUndoBase {
-            let now = Date()
-            let after = currentUndoSnapshot
-            if after != base {
-                seedUndoBaseline(base, at: now)
-                undoHistory.push(after, key: "repair.stroke", at: now)
-                refreshUndoAvailability()
-            }
-        }
+        if let base = repairStrokeUndoBase { recordUndoStep(from: base, key: "repair.stroke") }
         let modeTitle = stroke.mode == .heal ? "修补" : "仿制"
         status = "已添加 1 笔\(modeTitle)笔迹（共 \(repairBrushSettings.strokes.count) 笔）；⌘Z 可撤销整笔。"
     }
@@ -3781,13 +3798,7 @@ final class AppModel: ObservableObject {
         undoSuppressed = true
         adjustments.repairBrush = nil
         undoSuppressed = false
-        let now = Date()
-        let after = currentUndoSnapshot
-        if after != base {
-            seedUndoBaseline(base, at: now)
-            undoHistory.push(after, key: "repair.clear", at: now)
-            refreshUndoAvailability()
-        }
+        recordUndoStep(from: base, key: "repair.clear")
         status = "已清除全部修复笔迹（配方回到 v1–v11 兼容路径）。"
     }
 

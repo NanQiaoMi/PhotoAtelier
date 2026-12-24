@@ -107,9 +107,13 @@ public struct UndoHistory {
 
     /// Key used for the pre-edit baseline state, so the first ⌘Z returns to it.
     public static let initialKey = "__initial__"
+    /// Key for a state that was reached without a recorded edit.
+    public static let unrecordedKey = "__unrecorded__"
 
     public static func humanReadableTitle(for key: String) -> String {
         if key == initialKey { return "原始状态" }
+        if key == unrecordedKey { return "自动或继承的变化" }
+        if key == "adjustments.sync" { return "批量同步调整" }
         if key.starts(with: "basic.exposure") { return "调整曝光" }
         if key.starts(with: "basic.temp") || key.starts(with: "basic.tint") { return "调整白平衡" }
         if key.starts(with: "basic.contrast") { return "调整对比度" }
@@ -209,6 +213,9 @@ public struct UndoHistory {
         lastPushTime = nil
         return snapshot(at: currentIndex)
     }
+
+    /// Makes the next edit a step of its own, even if it follows quickly with the same key.
+    public mutating func endCoalescing() { lastPushTime = nil }
 
     /// Forgets every entry, for example when a different folder is opened.
     public mutating func reset() {

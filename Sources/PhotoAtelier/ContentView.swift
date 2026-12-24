@@ -573,7 +573,7 @@ struct ContentView: View {
                     model.duplicateVirtualCopy(activeID, for: item.id)
                 }
                 Button("重命名当前副本…") {
-                    model.promptRenameActiveVirtualCopy()
+                    model.promptRenameActiveVirtualCopy(for: item.id)
                 }
                 Button("删除当前虚拟副本", role: .destructive) {
                     model.deleteVirtualCopy(activeID, for: item.id)
@@ -673,12 +673,12 @@ struct ContentView: View {
                     Label("撤销", systemImage: "arrow.uturn.backward")
                         .font(.system(size: 10))
                         .foregroundColor(model.canUndo ? AtelierPalette.accent : AtelierPalette.muted)
-                }.buttonStyle(.plain).disabled(!model.canUndo || model.batchRunning).help("撤销 ⌘Z")
+                }.buttonStyle(.plain).disabled(!model.canUndo || model.batchRunning).help("撤销\(model.undoTitle ?? "") ⌘Z")
                 Button { model.redo() } label: {
                     Label("重做", systemImage: "arrow.uturn.forward")
                         .font(.system(size: 10))
                         .foregroundColor(model.canRedo ? AtelierPalette.accent : AtelierPalette.muted)
-                }.buttonStyle(.plain).disabled(!model.canRedo || model.batchRunning).help("重做 ⇧⌘Z")
+                }.buttonStyle(.plain).disabled(!model.canRedo || model.batchRunning).help("重做\(model.redoTitle ?? "") ⇧⌘Z")
                 Button { showHistoryPopover.toggle() } label: {
                     Label("历史", systemImage: "clock.arrow.circlepath")
                         .font(.system(size: 10))
