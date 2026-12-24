@@ -150,6 +150,10 @@ saturationScale = \max(0, 1 + influence_r s_r + influence_g s_g + influence_b s_
 整体回到中性，`updateGradeTools` 会把 `adjustments.gradeTools` 折叠为
 `nil`，避免中性 v34 字段污染旧配方 payload。
 
+批量同步与复制粘贴（`AdjustmentSyncOptions`）把色阶、可选颜色、三原色校准作为
+三个独立选项，在除“清空”外的快捷模板中默认勾选。源照片未设置某项时，会清除目标
+照片的该项；结果整体中性时折叠为 `nil`。
+
 ## 6. 验证
 
 本机（仅有 CommandLineTools）已执行以下静态验证，均为 `exit 0`：
