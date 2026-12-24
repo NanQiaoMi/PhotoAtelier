@@ -189,11 +189,8 @@ public final class DeliveryServer {
         // which terminates the whole app.
         var yes: Int32 = 1
         let noSignal = setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var limit = timeval(tv_sec: Int(timeout), tv_usec: Int32(timeout.truncatingRemainder(dividingBy: 1) * 1_000_000))
-        let limitSize = socklen_t(MemoryLayout<timeval>.size)
         guard noSignal == 0,
-              setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &limit, limitSize) == 0,
-              setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &limit, limitSize) == 0,
+              setTimeout(timeout, option: SO_SNDTIMEO, on: clientFd),
               clients.add(clientFd) else {
             close(clientFd)
             return
@@ -256,14 +253,26 @@ public final class DeliveryServer {
         let terminator = Data("\r\n\r\n".utf8)
         var request = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while request.count < maximumRequestBytes, DispatchTime.now() < deadline {
+        while request.count < maximumRequestBytes {
+            // Each read may only wait for what is left of the total, not start over.
+            let now = DispatchTime.now()
+            guard now < deadline else { return nil }
+            let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
+            guard setTimeout(remaining, option: SO_RCVTIMEO, on: clientFd) else { return nil }
             let count = recv(clientFd, &buffer, buffer.count, 0)
             if count < 0 && errno == EINTR { continue }
-            guard count > 0 else { return nil }
+            guard count > 0, DispatchTime.now() < deadline else { return nil }
             request.append(contentsOf: buffer[0..<count])
             if request.range(of: terminator) != nil { return String(decoding: request, as: UTF8.self) }
         }
         return nil
+    }
+
+    private static func setTimeout(_ seconds: TimeInterval, option: Int32, on fd: Int32) -> Bool {
+        // Zero would mean "wait forever", so never go below a millisecond.
+        let microseconds = Int(max(seconds, 0.001) * 1_000_000)
+        var limit = timeval(tv_sec: microseconds / 1_000_000, tv_usec: Int32(microseconds % 1_000_000))
+        return setsockopt(fd, SOL_SOCKET, option, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0
     }
 
     /// Compares whole path components: "/a/site-private" is not inside "/a/site".

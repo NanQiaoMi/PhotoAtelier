@@ -156,6 +156,18 @@ final class DeliveryServerTests: XCTestCase {
         XCTAssertNotEqual(lastError, EAGAIN, "总时限到达后应断开，而不是继续等待")
     }
 
+    func testRequestCompletedAfterTheDeadlineIsRejected() throws {
+        try startServer(clientTimeout: 1)
+        let fd = try connectClient()
+        defer { close(fd) }
+        usleep(700_000)
+        write("GET / HTTP/1.1\r\n", to: fd)
+        // 1.4 s in total: past the deadline, but within a full timeout of the last bytes.
+        usleep(700_000)
+        write("\r\n", to: fd)
+        XCTAssertTrue(readAll(fd).isEmpty, "总时限之后补全的请求不应被处理")
+    }
+
     func testStopDisconnectsClientsAndAllowsRestart() throws {
         try startServer()
         let fd = try connectClient()
