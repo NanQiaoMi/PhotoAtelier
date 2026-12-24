@@ -90,6 +90,8 @@ public struct FolderCatalog: Codable, Equatable {
 /// and AI quality reports in ~/Library/Application Support/PhotoAtelier/catalogs/.
 public final class PhotoLibraryIndex {
     public let storageDirectory: URL
+    /// Serialises merges and moving corrupt catalogs aside.
+    private let catalogLock = NSRecursiveLock()
 
     /// Default storage location in Application Support.
     public static var defaultStorageDirectory: URL {
@@ -134,28 +136,36 @@ public final class PhotoLibraryIndex {
         forRoot root: URL
     ) throws -> (catalog: FolderCatalog, corruptBackup: URL?) {
         let fileURL = catalogURL(forRoot: root)
-        let empty = FolderCatalog(rootPath: root.standardizedFileURL.path)
+        // Healthy catalogs are read without the lock, so this never waits for a save.
+        if let catalog = try decodeCatalog(at: fileURL, root: root) { return (catalog, nil) }
+        catalogLock.lock(); defer { catalogLock.unlock() }
+        // A save may have set the corrupt file aside in the meantime; check again so
+        // that its healthy replacement is not moved away.
+        if let catalog = try decodeCatalog(at: fileURL, root: root) { return (catalog, nil) }
+        let backup = fileURL.deletingPathExtension()
+            .appendingPathExtension("corrupt-\(UUID().uuidString).json")
+        try FileManager.default.moveItem(at: fileURL, to: backup)
+        return (FolderCatalog(rootPath: root.standardizedFileURL.path), backup)
+    }
+
+    /// Empty for a missing file, nil for an undecodable one; throws if unreadable.
+    private func decodeCatalog(at fileURL: URL, root: URL) throws -> FolderCatalog? {
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return (empty, nil)
+            return FolderCatalog(rootPath: root.standardizedFileURL.path)
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let catalog = try? decoder.decode(FolderCatalog.self, from: data) {
-            return (catalog, nil)
-        }
-        let backup = fileURL.deletingPathExtension()
-            .appendingPathExtension("corrupt-\(UUID().uuidString).json")
-        try FileManager.default.moveItem(at: fileURL, to: backup)
-        return (empty, backup)
+        return try? decoder.decode(FolderCatalog.self, from: data)
     }
 
     /// Merges the photos' current attributes into the latest catalog on disk.
     /// Returns the backup location when a corrupt catalog had to be set aside.
     @discardableResult
     public func mergeAndSave(photos: [PhotoItem], forRoot root: URL) throws -> URL? {
+        catalogLock.lock(); defer { catalogLock.unlock() }
         let loaded = try loadCatalogPreservingCorruption(forRoot: root)
         var catalog = loaded.catalog
         for photo in photos {

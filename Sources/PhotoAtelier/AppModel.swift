@@ -98,7 +98,8 @@ final class AppModel: ObservableObject {
     /// Set when a catalog exists but cannot be read. Saving is blocked for that
     /// folder, otherwise blank attributes would replace the unread ones.
     private var unreadableCatalogRoot: URL?
-    private var catalogSaveErrorShown = false
+    /// Folders whose latest save failed; each failure streak alerts only once.
+    private var failedCatalogRoots: Set<URL> = []
     /// True while a stored version is copied into the live editor state.
     private var loadingVersion = false
 
@@ -490,7 +491,6 @@ final class AppModel: ObservableObject {
     /// `loadFolder` so a multi-select import can replace the library without a full
     /// folder rescan; the reset sequence itself is unchanged.
     private func prepareLibraryTransition() {
-        flushCatalog()
         // A different library starts a new editing session: snapshots captured
         // for the previous photos must not be undone onto the new selection.
         resetUndoHistory()
@@ -642,8 +642,11 @@ final class AppModel: ObservableObject {
     // MARK: - P1-D Library Persistence (Non-destructive attribute catalog)
 
     func restoreCatalogAttributes(for items: inout [PhotoItem], root: URL) {
-        // Edits still waiting for the debounce must reach disk before it is re-read.
-        flushCatalog()
+        // Edits that are not on disk yet are newer than the catalog. Overlaying them
+        // avoids waiting for a save on the main thread, and also keeps them when
+        // saving keeps failing. Must be read before the catalog.
+        let unsaved = catalogSaver.pendingPhotos(forRoot: root) ?? []
+        defer { Self.overlay(unsaved, onto: &items) }
         let catalog: FolderCatalog
         do {
             let loaded = try libraryIndex.loadCatalogPreservingCorruption(forRoot: root)
@@ -671,30 +674,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private static func overlay(_ unsaved: [PhotoItem], onto items: inout [PhotoItem]) {
+        guard !unsaved.isEmpty else { return }
+        let byURL = Dictionary(unsaved.map { ($0.url.standardizedFileURL, $0) }, uniquingKeysWith: { $1 })
+        for i in items.indices {
+            guard let photo = byURL[items[i].url.standardizedFileURL] else { continue }
+            items[i].rating = photo.rating
+            items[i].isRejected = photo.isRejected
+            items[i].qualityReport = photo.qualityReport
+            items[i].adjustments = photo.adjustments
+            items[i].lutIdentifier = photo.lutIdentifier
+            items[i].virtualCopies = photo.virtualCopies
+        }
+    }
+
     func saveCatalogDebounced() {
         guard let root = inputRoot, root.standardizedFileURL != unreadableCatalogRoot else { return }
         catalogSaver.schedule(photos: photos, root: root)
     }
 
-    /// Writes any pending catalog save immediately. Returns the error, if it failed.
+    /// Writes all pending catalog saves and waits for them, so only use it when
+    /// quitting. Returns the first error, if any folder could not be saved.
     @discardableResult
     func flushCatalog() -> Error? {
-        guard let outcome = catalogSaver.flush() else { return nil }
-        reportCatalogOutcome(outcome)
-        if case .failure(let error) = outcome.result { return error }
-        return nil
+        var firstError: Error?
+        for outcome in catalogSaver.flush() {
+            reportCatalogOutcome(outcome)
+            if case .failure(let error) = outcome.result, firstError == nil { firstError = error }
+        }
+        return firstError
     }
 
     private func reportCatalogOutcome(_ outcome: CatalogSaveCoordinator.Outcome) {
         switch outcome.result {
         case .success(let backup):
-            catalogSaveErrorShown = false
+            failedCatalogRoots.remove(outcome.root)
             if let backup { reportCorruptCatalog(backup) }
         case .failure(let error):
             status = "评级与调整保存失败：\(error.localizedDescription)"
             // Every slider tick schedules a save; one alert per failure streak is enough.
-            if !catalogSaveErrorShown { errorMessage = status }
-            catalogSaveErrorShown = true
+            if failedCatalogRoots.insert(outcome.root).inserted { errorMessage = status }
         }
     }
 
@@ -708,6 +727,19 @@ final class AppModel: ObservableObject {
               let index = photos.firstIndex(where: { $0.id == selectedID }) else { return }
         photos[index].storeActiveVersion(adjustments: adjustments, lutIdentifier: selectedLUT)
         saveCatalogDebounced()
+    }
+
+    /// Call before changing a photo's active version, so the one being left keeps its
+    /// own edits. A master without stored edits gets the folder recipe it is showing,
+    /// never those of an active copy; left empty, it would inherit the copy's edits
+    /// from the editor when switching back.
+    private func preserveVersionBeingLeft(at index: Int) {
+        if photos[index].id == selectedID {
+            persistLiveVersion()
+        } else if photos[index].adjustments == nil {
+            photos[index].adjustments = adjustments
+            photos[index].lutIdentifier = selectedLUT
+        }
     }
 
     /// Loads the selected photo's active version into the editor without recording
@@ -1666,13 +1698,7 @@ final class AppModel: ObservableObject {
             baseLUT = photos[idx].effectiveLUTIdentifier ?? selectedLUT
         }
 
-        // The version being left keeps its own edits, even if it had none stored yet.
-        if targetID == selectedID {
-            persistLiveVersion()
-        } else if photos[idx].adjustments == nil {
-            photos[idx].adjustments = baseAdjustments
-            photos[idx].lutIdentifier = baseLUT
-        }
+        preserveVersionBeingLeft(at: idx)
 
         let copyCount = photos[idx].virtualCopies.count
         let copyName = name ?? "版本 \(copyCount + 1)"
@@ -1703,8 +1729,7 @@ final class AppModel: ObservableObject {
         let targetID = photoID ?? selectedID
         guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }) else { return }
 
-        // If target photo is currently selected, persist current live adjustments back to its previous version
-        if targetID == selectedID { persistLiveVersion() }
+        preserveVersionBeingLeft(at: idx)
 
         photos[idx].activeCopyID = copyID
         thumbnails.removeValue(forKey: targetID)
@@ -1723,7 +1748,7 @@ final class AppModel: ObservableObject {
     func duplicateVirtualCopy(_ copyID: UUID, for photoID: String? = nil) -> VirtualCopy? {
         let targetID = photoID ?? selectedID
         guard let targetID, let idx = photos.firstIndex(where: { $0.id == targetID }) else { return nil }
-        if targetID == selectedID { persistLiveVersion() }
+        preserveVersionBeingLeft(at: idx)
         guard let sourceCopy = photos[idx].virtualCopies.first(where: { $0.id == copyID }) else { return nil }
 
         let newName = "\(sourceCopy.name) 副本"

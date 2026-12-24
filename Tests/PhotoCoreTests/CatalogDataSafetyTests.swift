@@ -102,9 +102,9 @@ final class CatalogDataSafetyTests: XCTestCase {
         let (root, photo) = try makePhoto(folder: "p", rating: 5)
         let saver = CatalogSaveCoordinator(index: index, delay: 60)
         saver.schedule(photos: [photo], root: root)
-        XCTAssertNotNil(saver.flush())
+        XCTAssertEqual(saver.flush().count, 1)
         XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 5)
-        XCTAssertNil(saver.flush())
+        XCTAssertTrue(saver.flush().isEmpty)
     }
 
     func testSwitchingFoldersDoesNotDropThePreviousSave() throws {
@@ -124,9 +124,69 @@ final class CatalogDataSafetyTests: XCTestCase {
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         let saver = CatalogSaveCoordinator(index: index, delay: 60)
         saver.schedule(photos: [photo], root: root)
-        guard case .failure? = saver.flush()?.result else { return XCTFail("save must fail") }
+        guard case .failure? = saver.flush().first?.result else { return XCTFail("save must fail") }
         try FileManager.default.removeItem(at: path)
-        guard case .success? = saver.flush()?.result else { return XCTFail("retry must succeed") }
+        guard case .success? = saver.flush().first?.result else { return XCTFail("retry must succeed") }
         XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 2)
+    }
+
+    func testFailedSaveSurvivesSwitchingFolders() throws {
+        let one = try makePhoto(folder: "one", rating: 1)
+        let two = try makePhoto(folder: "two", rating: 2)
+        let blocked = index.catalogURL(forRoot: one.root)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [one.photo], root: one.root)
+        saver.flush()
+
+        saver.schedule(photos: [two.photo], root: two.root)
+        XCTAssertEqual(saver.flush().count, 2)
+        XCTAssertEqual(index.loadCatalog(forRoot: two.root).records["a.jpg"]?.rating, 2)
+        XCTAssertEqual(saver.pendingPhotos(forRoot: one.root)?.first?.rating, 1)
+        XCTAssertNil(saver.pendingPhotos(forRoot: two.root))
+
+        try FileManager.default.removeItem(at: blocked)
+        XCTAssertEqual(saver.flush().count, 1)
+        XCTAssertEqual(index.loadCatalog(forRoot: one.root).records["a.jpg"]?.rating, 1)
+        XCTAssertNil(saver.pendingPhotos(forRoot: one.root))
+    }
+
+    func testDebouncedSaveRetriesEarlierFailureOfAnotherFolder() throws {
+        let one = try makePhoto(folder: "one", rating: 1)
+        let two = try makePhoto(folder: "two", rating: 2)
+        let blocked = index.catalogURL(forRoot: one.root)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 0.05)
+        saver.schedule(photos: [one.photo], root: one.root)
+        saver.flush()
+        try FileManager.default.removeItem(at: blocked)
+
+        saver.schedule(photos: [two.photo], root: two.root)
+        let deadline = Date().addingTimeInterval(5)
+        while saver.pendingPhotos(forRoot: one.root) != nil, Date() < deadline { usleep(10_000) }
+        XCTAssertEqual(index.loadCatalog(forRoot: one.root).records["a.jpg"]?.rating, 1)
+    }
+
+    func testPendingSnapshotIsReadableWithoutWaitingForTheSave() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 1)
+        // The outcome callback runs on the save queue, so blocking it stands in for a slow save.
+        let saveIsBusy = DispatchSemaphore(value: 0)
+        let finishSave = DispatchSemaphore(value: 0)
+        let saver = CatalogSaveCoordinator(index: index, delay: 0) { _ in
+            saveIsBusy.signal()
+            _ = finishSave.wait(timeout: .now() + 5)
+        }
+        saver.schedule(photos: [photo], root: root)
+        XCTAssertTrue(saveIsBusy.wait(timeout: .now() + 5) == .success)
+
+        var newer = photo
+        newer.rating = 5
+        let start = Date()
+        saver.schedule(photos: [newer], root: root)
+        XCTAssertEqual(saver.pendingPhotos(forRoot: root)?.first?.rating, 5)
+        XCTAssertTrue(Date().timeIntervalSince(start) < 2)
+        finishSave.signal(); finishSave.signal()
+        saver.flush()
+        XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 5)
     }
 }
