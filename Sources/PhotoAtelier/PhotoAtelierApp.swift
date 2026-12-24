@@ -76,10 +76,10 @@ struct PhotoAtelierApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .undoRedo) {
-                Button("撤销") { model.undo() }
+                Button("撤销\(model.undoTitle ?? "")") { model.undo() }
                     .keyboardShortcut("z", modifiers: [.command])
                     .disabled(!model.canUndo || model.batchRunning)
-                Button("重做") { model.redo() }
+                Button("重做\(model.redoTitle ?? "")") { model.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!model.canRedo || model.batchRunning)
             }

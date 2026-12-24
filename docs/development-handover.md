@@ -204,6 +204,7 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   BatchProcessor.swift      # 批量导出、并行并发、清单（manifest v4）
   PhotoLibraryIndex.swift   # 目录索引 JSON：读改写合并、损坏备份、文件指纹
   CatalogSaveCoordinator.swift # 索引防抖保存：按文件夹保留未写入快照、失败重试（ADR-016）
+  UndoHistory.swift / VersionedUndoHistory.swift # 撤销栈；按照片版本分开并支持整批撤销（ADR-017）
   PhotoSelection.swift      # 文件选择/去重/评级筛选（CullFilter）
   ParallelBatch.swift       # 有界并发执行器（C3/C6）
   QualityAnalysis.swift     # 质量分析（C1）

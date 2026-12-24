@@ -573,7 +573,7 @@ struct ContentView: View {
                     model.duplicateVirtualCopy(activeID, for: item.id)
                 }
                 Button("重命名当前副本…") {
-                    model.promptRenameActiveVirtualCopy()
+                    model.promptRenameActiveVirtualCopy(for: item.id)
                 }
                 Button("删除当前虚拟副本", role: .destructive) {
                     model.deleteVirtualCopy(activeID, for: item.id)
@@ -673,12 +673,12 @@ struct ContentView: View {
                     Label("撤销", systemImage: "arrow.uturn.backward")
                         .font(.system(size: 10))
                         .foregroundColor(model.canUndo ? AtelierPalette.accent : AtelierPalette.muted)
-                }.buttonStyle(.plain).disabled(!model.canUndo || model.batchRunning).help("撤销 ⌘Z")
+                }.buttonStyle(.plain).disabled(!model.canUndo || model.batchRunning).help("撤销\(model.undoTitle ?? "") ⌘Z")
                 Button { model.redo() } label: {
                     Label("重做", systemImage: "arrow.uturn.forward")
                         .font(.system(size: 10))
                         .foregroundColor(model.canRedo ? AtelierPalette.accent : AtelierPalette.muted)
-                }.buttonStyle(.plain).disabled(!model.canRedo || model.batchRunning).help("重做 ⇧⌘Z")
+                }.buttonStyle(.plain).disabled(!model.canRedo || model.batchRunning).help("重做\(model.redoTitle ?? "") ⇧⌘Z")
                 Button { showHistoryPopover.toggle() } label: {
                     Label("历史", systemImage: "clock.arrow.circlepath")
                         .font(.system(size: 10))
@@ -1167,11 +1167,11 @@ struct ContentView: View {
     }
 
     /// Session culling selection for the next batch run. These options are NOT
-    /// part of `ExportSettings`/`Recipe`: ratings and rejection marks never leave
-    /// the in-memory session, and the manifest records skipped photos per entry.
+    /// part of `ExportSettings`/`Recipe`. Ratings and rejection marks are kept in the
+    /// folder catalog, and the manifest records skipped photos per entry.
     private var selectionOptionsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("挑图筛选（仅本次会话，不写入配方）")
+            Text("挑图筛选（筛选选项仅本次会话有效）")
                 .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
             Toggle("跳过废片", isOn: Binding(
                 get: { model.exportSelectionOptions.skipRejectedPhotos },
@@ -1181,7 +1181,7 @@ struct ContentView: View {
                 get: { model.exportSelectionOptions.skipUnselectedPhotos },
                 set: { model.exportSelectionOptions.skipUnselectedPhotos = $0 }))
                 .toggleStyle(.checkbox).font(.system(size: 10))
-            Text("评级/废片是会话状态：不写配方、不持久化；跳过的照片在批次清单里记为 skipped 且不计失败。")
+            Text("评级与废片标记会随照片文件夹自动保存在本机，不写入配方或原图；跳过的照片在批次清单里记为 skipped 且不计失败。")
                 .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
         }
     }
