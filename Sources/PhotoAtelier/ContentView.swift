@@ -1167,11 +1167,11 @@ struct ContentView: View {
     }
 
     /// Session culling selection for the next batch run. These options are NOT
-    /// part of `ExportSettings`/`Recipe`: ratings and rejection marks never leave
-    /// the in-memory session, and the manifest records skipped photos per entry.
+    /// part of `ExportSettings`/`Recipe`. Ratings and rejection marks are kept in the
+    /// folder catalog, and the manifest records skipped photos per entry.
     private var selectionOptionsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("挑图筛选（仅本次会话，不写入配方）")
+            Text("挑图筛选（筛选选项仅本次会话有效）")
                 .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
             Toggle("跳过废片", isOn: Binding(
                 get: { model.exportSelectionOptions.skipRejectedPhotos },
@@ -1181,7 +1181,7 @@ struct ContentView: View {
                 get: { model.exportSelectionOptions.skipUnselectedPhotos },
                 set: { model.exportSelectionOptions.skipUnselectedPhotos = $0 }))
                 .toggleStyle(.checkbox).font(.system(size: 10))
-            Text("评级/废片是会话状态：不写配方、不持久化；跳过的照片在批次清单里记为 skipped 且不计失败。")
+            Text("评级与废片标记会随照片文件夹自动保存在本机，不写入配方或原图；跳过的照片在批次清单里记为 skipped 且不计失败。")
                 .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
         }
     }
