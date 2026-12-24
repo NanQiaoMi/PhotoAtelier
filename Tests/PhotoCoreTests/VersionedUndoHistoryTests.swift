@@ -133,6 +133,56 @@ final class VersionedUndoHistoryTests: XCTestCase {
         XCTAssertNil(photos[0].activeCopyID)
     }
 
+    func testCreatedCopyIsRemovedAndPreviousVersionReturns() {
+        let first = VirtualCopy(name: "1", adjustments: settings(1))
+        var second = VirtualCopy(name: "2", adjustments: settings(2))
+        var item = photo(a, ev: 0)
+        item.virtualCopies = [first, second]
+        item.activeCopyID = second.id
+        var photos = [item]
+        var history = VersionedUndoHistory()
+        history.recordCreation(of: second, at: 1, previousCopyID: first.id, photoID: a.photoID, from: item.activeVersionID)
+        second.name = "黑白"
+        photos[0].virtualCopies[1].name = second.name
+        history.renameCopy(second.id, to: second.name)
+        XCTAssertEqual(history.undoTitle(for: item.activeVersionID), "新建副本“黑白”")
+
+        guard case .library(let edit)? = history.undo(item.activeVersionID) else { return XCTFail("expected the creation") }
+        edit.apply(to: &photos, undoing: true)
+        XCTAssertEqual(photos[0].virtualCopies, [first])
+        XCTAssertEqual(photos[0].activeCopyID, first.id)
+
+        history.followLibraryEdit(to: photos[0].activeVersionID)
+        guard case .library(let again)? = history.redo(photos[0].activeVersionID) else { return XCTFail("expected redo") }
+        again.apply(to: &photos, undoing: false)
+        XCTAssertEqual(photos[0].virtualCopies, [first, second])
+        XCTAssertEqual(photos[0].activeCopyID, second.id)
+    }
+
+    func testSharedStateChangedElsewhereIsNotUndone() {
+        func state(_ ev: Double, _ intent: PhotoSceneIntent, _ recipe: AutomaticBatchRecipe?) -> UndoSnapshot {
+            UndoSnapshot(adjustments: settings(ev), automaticRecipe: recipe, sceneIntent: intent)
+        }
+        let recipe = AutomaticBatchRecipe(styleID: "soft", baseline: settings(0), referenceSettings: settings(0))
+        let intents = PhotoSceneIntent.allCases
+        var history = VersionedUndoHistory()
+        // The first step itself changes the intent, the second does not.
+        history.record(a, from: state(0, intents[0], nil), to: state(0, intents[1], nil), key: "i", at: start)
+        history.record(a, from: state(0, intents[1], nil), to: state(1, intents[1], nil), key: "k", at: start)
+        // While `b` is on screen both shared values change; then `a` is edited again.
+        history.record(a, from: state(1, intents[2], recipe), to: state(3, intents[2], recipe), key: "z", at: start)
+
+        XCTAssertEqual(history.entries(for: a).count, 4, "共用状态变化不应多出一步")
+        for expected in [1.0, 0.0] {
+            guard case .snapshot(let source, let target)? = history.undo(a) else { return XCTFail("expected a step") }
+            XCTAssertEqual(target.adjustments.exposureEV, expected)
+            XCTAssertEqual(target.sceneIntent, source.sceneIntent)
+            XCTAssertEqual(target.automaticRecipe(leaving: source, live: recipe), recipe)
+        }
+        guard case .snapshot(_, let first)? = history.undo(a) else { return XCTFail("expected a step") }
+        XCTAssertEqual(first.sceneIntent, intents[0])
+    }
+
     func testOldHistoriesAreForgottenAndResetClearsAll() {
         // a: 3 entries, b: 2, c: 2.
         var history = VersionedUndoHistory(maximumEntries: 5)

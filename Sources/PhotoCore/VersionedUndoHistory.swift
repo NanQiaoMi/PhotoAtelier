@@ -47,11 +47,14 @@ public enum LibraryEdit {
     }
 
     case sync([Change])
+    /// `previousCopyID` is the version that was active before (nil for the master).
+    case createCopy(photoID: String, copy: VirtualCopy, index: Int, previousCopyID: UUID?)
     case deleteCopy(photoID: String, copy: VirtualCopy, index: Int, wasActive: Bool)
 
     public var title: String {
         switch self {
         case .sync(let changes): return "批量同步（\(changes.count) 张）"
+        case .createCopy(_, let copy, _, _): return "新建副本“\(copy.name)”"
         case .deleteCopy(_, let copy, _, _): return "删除副本“\(copy.name)”"
         }
     }
@@ -59,7 +62,7 @@ public enum LibraryEdit {
     public var photoIDs: Set<String> {
         switch self {
         case .sync(let changes): return Set(changes.map(\.version.photoID))
-        case .deleteCopy(let photoID, _, _, _): return [photoID]
+        case .createCopy(let photoID, _, _, _), .deleteCopy(let photoID, _, _, _): return [photoID]
         }
     }
 
@@ -81,16 +84,32 @@ public enum LibraryEdit {
                     photos[index].lutIdentifier = edits.lutIdentifier
                 }
             }
+        case .createCopy(let photoID, let copy, let position, let previousCopyID):
+            guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
+            if undoing {
+                Self.remove(copy, from: &photos[index], activating: previousCopyID)
+            } else {
+                Self.insert(copy, at: position, into: &photos[index], activating: true)
+            }
         case .deleteCopy(let photoID, let copy, let position, let wasActive):
             guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
-            photos[index].virtualCopies.removeAll { $0.id == copy.id }
             if undoing {
-                photos[index].virtualCopies.insert(copy, at: min(position, photos[index].virtualCopies.count))
-                if wasActive { photos[index].activeCopyID = copy.id }
-            } else if photos[index].activeCopyID == copy.id {
-                photos[index].activeCopyID = nil
+                Self.insert(copy, at: position, into: &photos[index], activating: wasActive)
+            } else {
+                Self.remove(copy, from: &photos[index], activating: nil)
             }
         }
+    }
+
+    private static func insert(_ copy: VirtualCopy, at position: Int, into photo: inout PhotoItem, activating: Bool) {
+        photo.virtualCopies.removeAll { $0.id == copy.id }
+        photo.virtualCopies.insert(copy, at: min(position, photo.virtualCopies.count))
+        if activating { photo.activeCopyID = copy.id }
+    }
+
+    private static func remove(_ copy: VirtualCopy, from photo: inout PhotoItem, activating fallback: UUID?) {
+        photo.virtualCopies.removeAll { $0.id == copy.id }
+        if photo.activeCopyID == copy.id { photo.activeCopyID = fallback }
     }
 }
 
@@ -123,7 +142,7 @@ public struct VersionedUndoHistory {
     }
 
     private struct LatestLibraryEdit {
-        let edit: LibraryEdit
+        var edit: LibraryEdit
         let origin: PhotoVersionID?
         /// Versions that got a step of their own, which has to move along.
         let steps: [PhotoVersionID]
@@ -181,6 +200,22 @@ public struct VersionedUndoHistory {
         }
         latest = LatestLibraryEdit(edit: .sync(synced.map(\.change)), origin: origin, steps: steps)
         forgetOldHistories()
+    }
+
+    /// - Parameter origin: the version on screen after the creation.
+    public mutating func recordCreation(of copy: VirtualCopy, at index: Int, previousCopyID: UUID?,
+                                        photoID: String, from origin: PhotoVersionID?) {
+        latest = LatestLibraryEdit(edit: .createCopy(photoID: photoID, copy: copy, index: index,
+                                                     previousCopyID: previousCopyID),
+                                   origin: origin, steps: [])
+    }
+
+    /// Renaming is not an undo step; redoing a creation must still keep the new name.
+    public mutating func renameCopy(_ copyID: UUID, to name: String) {
+        guard case .createCopy(let photoID, var copy, let index, let previousCopyID)? = latest?.edit,
+              copy.id == copyID else { return }
+        copy.name = name
+        latest?.edit = .createCopy(photoID: photoID, copy: copy, index: index, previousCopyID: previousCopyID)
     }
 
     /// - Parameter origin: the version on screen after the deletion.
@@ -244,6 +279,7 @@ public struct VersionedUndoHistory {
         guard base != result else { return false }
         useCounter += 1
         lastUse[version] = useCounter
+        histories[version]?.adoptSharedState(of: base)
         if let current = histories[version]?.current {
             // The photo changed without a recorded edit, for example through automatic
             // analysis or by following the folder recipe. Undo must return to what was
@@ -276,11 +312,16 @@ public extension UndoSnapshot {
     /// unless the step being undone changed the mode itself. Within the same mode the
     /// recorded recipe is restored, because its reference belongs to `adjustments`.
     func automaticRecipe(leaving source: UndoSnapshot, live: AutomaticBatchRecipe?) -> AutomaticBatchRecipe? {
-        func sameMode(_ a: AutomaticBatchRecipe?, _ b: AutomaticBatchRecipe?) -> Bool {
-            guard let a, let b else { return a == nil && b == nil }
-            return a.styleID == b.styleID && a.baseline == b.baseline && a.sceneIntent == b.sceneIntent
-        }
-        if sameMode(source.automaticRecipe, automaticRecipe), !sameMode(live, automaticRecipe) { return live }
+        if AutomaticBatchRecipe.sameMode(source.automaticRecipe, automaticRecipe),
+           !AutomaticBatchRecipe.sameMode(live, automaticRecipe) { return live }
         return automaticRecipe
+    }
+}
+
+extension AutomaticBatchRecipe {
+    /// Whether two recipes differ at most in the reference that belongs to one photo.
+    static func sameMode(_ a: AutomaticBatchRecipe?, _ b: AutomaticBatchRecipe?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.styleID == b.styleID && a.baseline == b.baseline && a.sceneIntent == b.sceneIntent
     }
 }

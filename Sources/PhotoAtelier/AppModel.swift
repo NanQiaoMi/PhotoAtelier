@@ -84,7 +84,9 @@ final class AppModel: ObservableObject {
     @Published var inputRoot: URL?
     @Published var outputRoot: URL?
     @Published var photos: [PhotoItem] = []
-    @Published var selectedID: String?
+    @Published var selectedID: String? {
+        didSet { refreshUndoAvailability() }
+    }
     @Published var selectedIDs: Set<String> = []
 
     // P1-D: Persistent non-destructive attribute library & pinned reference storage
@@ -1728,10 +1730,7 @@ final class AppModel: ObservableObject {
             createdAt: Date()
         )
 
-        photos[idx].virtualCopies.append(newCopy)
-        photos[idx].activeCopyID = newCopy.id
-        thumbnails.removeValue(forKey: targetID)
-        refreshUndoAvailability()
+        addVirtualCopy(newCopy, at: idx)
 
         saveCatalogDebounced()
         status = "已创建虚拟副本：\(newCopy.name)"
@@ -1739,6 +1738,18 @@ final class AppModel: ObservableObject {
             requestPreview(immediate: true)
         }
         return newCopy
+    }
+
+    /// Appends and activates a new copy. ⌘Z right afterwards removes it again.
+    private func addVirtualCopy(_ copy: VirtualCopy, at index: Int) {
+        let previousCopyID = photos[index].activeCopy?.id
+        photos[index].virtualCopies.append(copy)
+        photos[index].activeCopyID = copy.id
+        thumbnails.removeValue(forKey: photos[index].id)
+        undoHistory.recordCreation(of: copy, at: photos[index].virtualCopies.count - 1,
+                                   previousCopyID: previousCopyID, photoID: photos[index].id,
+                                   from: currentVersionID)
+        refreshUndoAvailability()
     }
 
     /// Switches the active version of a photo to a specific virtual copy (or nil for master).
@@ -1777,9 +1788,7 @@ final class AppModel: ObservableObject {
             createdAt: Date()
         )
 
-        photos[idx].virtualCopies.append(branchedCopy)
-        photos[idx].activeCopyID = branchedCopy.id
-        thumbnails.removeValue(forKey: targetID)
+        addVirtualCopy(branchedCopy, at: idx)
 
         saveCatalogDebounced()
         status = "已复制虚拟副本：\(branchedCopy.name)"
@@ -1800,6 +1809,8 @@ final class AppModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
 
         photos[idx].virtualCopies[copyIdx].name = trimmed
+        undoHistory.renameCopy(copyID, to: trimmed)
+        refreshUndoAvailability()
         saveCatalogDebounced()
         status = "已重命名副本为：\(trimmed)"
     }

@@ -217,6 +217,28 @@ public struct UndoHistory {
     /// Makes the next edit a step of its own, even if it follows quickly with the same key.
     public mutating func endCoalescing() { lastPushTime = nil }
 
+    /// Takes over an automatic mode or scene intent that was changed while another photo
+    /// was on screen. Both are shared by all photos, so the entries that still hold the
+    /// old value would otherwise look like the step that changed it, and undo it.
+    mutating func adoptSharedState(of live: UndoSnapshot) {
+        guard let recorded = current else { return }
+        if recorded.sceneIntent != live.sceneIntent {
+            var index = currentIndex
+            while index >= 0, entries[index].snapshot.sceneIntent == recorded.sceneIntent {
+                entries[index].snapshot.sceneIntent = live.sceneIntent
+                index -= 1
+            }
+        }
+        if !AutomaticBatchRecipe.sameMode(recorded.automaticRecipe, live.automaticRecipe) {
+            var index = currentIndex
+            while index >= 0, AutomaticBatchRecipe.sameMode(entries[index].snapshot.automaticRecipe,
+                                                            recorded.automaticRecipe) {
+                entries[index].snapshot.automaticRecipe = live.automaticRecipe
+                index -= 1
+            }
+        }
+    }
+
     /// Forgets every entry, for example when a different folder is opened.
     public mutating func reset() {
         entries.removeAll()
