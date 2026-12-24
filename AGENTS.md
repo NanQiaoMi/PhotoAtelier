@@ -67,3 +67,5 @@ codesign --verify --deep --strict build/PhotoAtelier.app
 2. **禁止提交私密与衍生文件**：严禁将真实用户照片、`.env`/密钥、`.dependencies/`、`artifacts/`、`build/`、`.build/` 提交进 Git 仓库。
 3. **测试 `CIContext` 构造规范**：严禁在 `XCTestCase` 实例属性中非惰性创建 `CIContext` 或 `PhotoEngine`；统一使用 `private static let` 惰性共享，防止 XCTest 套件发现阶段并发创建大量 GPU 上下文触发 `IOAccelerator` 崩溃。
 4. **测试断言红线**：严禁为了“让测试变绿”而删改、跳过或放宽合理断言；如遇跨后端浮点精度差异，应排查着色器数值实现（参考 `TonalCurve.swift` 的 `refinedReciprocal` 与 `* 0.0625`）。
+5. **目录索引数据安全**：评级、调整与虚拟副本的写盘一律经 `CatalogSaveCoordinator`，读改写一律经 `PhotoLibraryIndex.mergeAndSave` / `loadCatalogPreservingCorruption`；严禁用空索引覆盖损坏或读不出的文件，严禁丢弃保存失败的快照，严禁在退出以外的主线程路径调用 `flush()`（契约见 `docs/DECISIONS.md` ADR-016）。
+6. **撤销归属**：撤销步骤必须记在被编辑的照片版本名下（`VersionedUndoHistory`）；影响多张照片或增删副本的操作须记为 `LibraryEdit`，严禁把快照恢复到其他照片（契约见 `docs/DECISIONS.md` ADR-017）。

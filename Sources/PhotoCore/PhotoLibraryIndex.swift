@@ -90,6 +90,8 @@ public struct FolderCatalog: Codable, Equatable {
 /// and AI quality reports in ~/Library/Application Support/PhotoAtelier/catalogs/.
 public final class PhotoLibraryIndex {
     public let storageDirectory: URL
+    /// Serialises merges and moving corrupt catalogs aside.
+    private let catalogLock = NSRecursiveLock()
 
     /// Default storage location in Application Support.
     public static var defaultStorageDirectory: URL {
@@ -124,6 +126,60 @@ public final class PhotoLibraryIndex {
         } catch {
             return FolderCatalog(rootPath: root.standardizedFileURL.path)
         }
+    }
+
+    /// Loads the catalog for a read-modify-write cycle. A missing file is a normal
+    /// empty catalog. An undecodable file is moved aside first so the next save can
+    /// never destroy it. Throws when the file exists but cannot be read or preserved;
+    /// callers must not save in that case.
+    public func loadCatalogPreservingCorruption(
+        forRoot root: URL
+    ) throws -> (catalog: FolderCatalog, corruptBackup: URL?) {
+        let fileURL = catalogURL(forRoot: root)
+        // Healthy catalogs are read without the lock, so this never waits for a save.
+        if let catalog = try decodeCatalog(at: fileURL, root: root) { return (catalog, nil) }
+        catalogLock.lock(); defer { catalogLock.unlock() }
+        // A save may have set the corrupt file aside in the meantime; check again so
+        // that its healthy replacement is not moved away.
+        if let catalog = try decodeCatalog(at: fileURL, root: root) { return (catalog, nil) }
+        let backup = fileURL.deletingPathExtension()
+            .appendingPathExtension("corrupt-\(UUID().uuidString).json")
+        try FileManager.default.moveItem(at: fileURL, to: backup)
+        return (FolderCatalog(rootPath: root.standardizedFileURL.path), backup)
+    }
+
+    /// Empty for a missing file, nil for an undecodable one; throws if unreadable.
+    private func decodeCatalog(at fileURL: URL, root: URL) throws -> FolderCatalog? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return FolderCatalog(rootPath: root.standardizedFileURL.path)
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(FolderCatalog.self, from: data)
+    }
+
+    /// Merges the photos' current attributes into the latest catalog on disk.
+    /// Returns the backup location when a corrupt catalog had to be set aside.
+    @discardableResult
+    public func mergeAndSave(photos: [PhotoItem], forRoot root: URL) throws -> URL? {
+        catalogLock.lock(); defer { catalogLock.unlock() }
+        let loaded = try loadCatalogPreservingCorruption(forRoot: root)
+        var catalog = loaded.catalog
+        for photo in photos {
+            updateRecord(in: &catalog, for: photo.url, relativeTo: root) { rec in
+                rec.rating = photo.rating
+                rec.isRejected = photo.isRejected
+                rec.qualityReport = photo.qualityReport
+                rec.adjustments = photo.adjustments
+                rec.lutIdentifier = photo.lutIdentifier
+                rec.virtualCopies = photo.virtualCopies
+            }
+        }
+        try saveCatalog(catalog, forRoot: root)
+        return loaded.corruptBackup
     }
 
     /// Atomically persists the catalog to disk.
@@ -168,15 +224,19 @@ public final class PhotoLibraryIndex {
         mutation: (inout PhotoAttributeRecord) -> Void
     ) {
         let relPath = Self.relativePath(of: fileURL, relativeTo: root)
-        let (size, mtime) = Self.fileAttributes(for: fileURL) ?? (0, 0)
+        let attributes = Self.fileAttributes(for: fileURL)
 
         var record = catalog.records[relPath] ?? PhotoAttributeRecord(
             relativePath: relPath,
-            fileSize: size,
-            modificationTimestamp: mtime
+            fileSize: attributes?.size ?? 0,
+            modificationTimestamp: attributes?.mtime ?? 0
         )
-        record.fileSize = size
-        record.modificationTimestamp = mtime
+        // Keep the known identity while the file is unreachable (for example an
+        // unplugged drive); zeroing it would orphan the edits on the next open.
+        if let attributes {
+            record.fileSize = attributes.size
+            record.modificationTimestamp = attributes.mtime
+        }
         mutation(&record)
         record.updatedAt = Date()
         catalog.records[relPath] = record

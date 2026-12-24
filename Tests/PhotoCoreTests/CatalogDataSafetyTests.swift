@@ -1,0 +1,192 @@
+import XCTest
+@testable import PhotoCore
+
+final class CatalogDataSafetyTests: XCTestCase {
+    private var tempDir: URL!
+    private var index: PhotoLibraryIndex!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CatalogSafety-\(UUID().uuidString)", isDirectory: true)
+        index = PhotoLibraryIndex(storageDirectory: tempDir.appendingPathComponent("catalogs", isDirectory: true))
+        try FileManager.default.createDirectory(at: index.storageDirectory, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+        try super.tearDownWithError()
+    }
+
+    private func makePhoto(folder: String, rating: Int = 0) throws -> (root: URL, photo: PhotoItem) {
+        let root = tempDir.appendingPathComponent(folder, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("a.jpg")
+        try Data(repeating: 1, count: 64).write(to: url)
+        return (root, PhotoItem(url: url, relativePath: "a.jpg", rating: rating))
+    }
+
+    private func settings(ev: Double) -> AdjustmentSettings {
+        var value = AdjustmentSettings()
+        value.exposureEV = ev
+        return value
+    }
+
+    func testStoringActiveCopyLeavesMasterAndOtherCopiesUntouched() throws {
+        let first = VirtualCopy(name: "1", adjustments: settings(ev: 0.1), lutIdentifier: "one")
+        let second = VirtualCopy(name: "2", adjustments: settings(ev: 0.2), lutIdentifier: "two")
+        var photo = PhotoItem(url: URL(fileURLWithPath: "/tmp/a.jpg"), relativePath: "a.jpg",
+                              adjustments: settings(ev: 1), lutIdentifier: "master",
+                              virtualCopies: [first, second], activeCopyID: second.id)
+
+        photo.storeActiveVersion(adjustments: settings(ev: -1), lutIdentifier: "edited")
+
+        XCTAssertEqual(photo.adjustments?.exposureEV, 1)
+        XCTAssertEqual(photo.lutIdentifier, "master")
+        XCTAssertEqual(photo.virtualCopies[0], first)
+        XCTAssertEqual(photo.virtualCopies[1].adjustments.exposureEV, -1)
+        XCTAssertEqual(photo.virtualCopies[1].lutIdentifier, "edited")
+    }
+
+    func testStoringMasterLeavesCopiesUntouched() throws {
+        let copy = VirtualCopy(name: "1", adjustments: settings(ev: 0.1), lutIdentifier: "one")
+        var photo = PhotoItem(url: URL(fileURLWithPath: "/tmp/a.jpg"), relativePath: "a.jpg", virtualCopies: [copy])
+        photo.storeActiveVersion(adjustments: settings(ev: 0.7), lutIdentifier: "m")
+        XCTAssertEqual(photo.adjustments?.exposureEV, 0.7)
+        XCTAssertEqual(photo.lutIdentifier, "m")
+        XCTAssertEqual(photo.virtualCopies, [copy])
+    }
+
+    func testCorruptCatalogIsBackedUpBeforeSaving() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 4)
+        let corrupt = Data("{\"records\": truncated".utf8)
+        try corrupt.write(to: index.catalogURL(forRoot: root))
+
+        let backup = try XCTUnwrap(try index.mergeAndSave(photos: [photo], forRoot: root))
+
+        XCTAssertEqual(try Data(contentsOf: backup), corrupt)
+        XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 4)
+        XCTAssertNil(try index.mergeAndSave(photos: [photo], forRoot: root))
+    }
+
+    func testMissingCatalogIsNotReportedAsCorrupt() throws {
+        let (root, _) = try makePhoto(folder: "p")
+        let loaded = try index.loadCatalogPreservingCorruption(forRoot: root)
+        XCTAssertNil(loaded.corruptBackup)
+        XCTAssertEqual(loaded.catalog.records.count, 0)
+    }
+
+    func testUnreadableCatalogThrowsInsteadOfBeingReplaced() throws {
+        let (root, photo) = try makePhoto(folder: "p")
+        // A directory at the catalog path exists but can never be read as data.
+        let path = index.catalogURL(forRoot: root)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try index.mergeAndSave(photos: [photo], forRoot: root))
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
+    }
+
+    func testUnreachablePhotoKeepsItsRecordedIdentity() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 3)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        let before = try XCTUnwrap(index.loadCatalog(forRoot: root).records["a.jpg"])
+        try FileManager.default.removeItem(at: photo.url)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        let after = try XCTUnwrap(index.loadCatalog(forRoot: root).records["a.jpg"])
+        XCTAssertEqual(after.fileSize, 64)
+        XCTAssertEqual(after.modificationTimestamp, before.modificationTimestamp)
+    }
+
+    func testFlushWritesPendingSaveImmediately() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 5)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [photo], root: root)
+        XCTAssertEqual(saver.flush().count, 1)
+        XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 5)
+        XCTAssertTrue(saver.flush().isEmpty)
+    }
+
+    func testSwitchingFoldersDoesNotDropThePreviousSave() throws {
+        let one = try makePhoto(folder: "one", rating: 1)
+        let two = try makePhoto(folder: "two", rating: 2)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [one.photo], root: one.root)
+        saver.schedule(photos: [two.photo], root: two.root)
+        saver.flush()
+        XCTAssertEqual(index.loadCatalog(forRoot: one.root).records["a.jpg"]?.rating, 1)
+        XCTAssertEqual(index.loadCatalog(forRoot: two.root).records["a.jpg"]?.rating, 2)
+    }
+
+    func testFailedSaveStaysPendingForRetry() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 2)
+        let path = index.catalogURL(forRoot: root)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [photo], root: root)
+        guard case .failure? = saver.flush().first?.result else { return XCTFail("save must fail") }
+        try FileManager.default.removeItem(at: path)
+        guard case .success? = saver.flush().first?.result else { return XCTFail("retry must succeed") }
+        XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 2)
+    }
+
+    func testFailedSaveSurvivesSwitchingFolders() throws {
+        let one = try makePhoto(folder: "one", rating: 1)
+        let two = try makePhoto(folder: "two", rating: 2)
+        let blocked = index.catalogURL(forRoot: one.root)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [one.photo], root: one.root)
+        saver.flush()
+
+        saver.schedule(photos: [two.photo], root: two.root)
+        XCTAssertEqual(saver.flush().count, 2)
+        XCTAssertEqual(index.loadCatalog(forRoot: two.root).records["a.jpg"]?.rating, 2)
+        XCTAssertEqual(saver.pendingPhotos(forRoot: one.root)?.first?.rating, 1)
+        XCTAssertNil(saver.pendingPhotos(forRoot: two.root))
+
+        try FileManager.default.removeItem(at: blocked)
+        XCTAssertEqual(saver.flush().count, 1)
+        XCTAssertEqual(index.loadCatalog(forRoot: one.root).records["a.jpg"]?.rating, 1)
+        XCTAssertNil(saver.pendingPhotos(forRoot: one.root))
+    }
+
+    func testDebouncedSaveRetriesEarlierFailureOfAnotherFolder() throws {
+        let one = try makePhoto(folder: "one", rating: 1)
+        let two = try makePhoto(folder: "two", rating: 2)
+        let blocked = index.catalogURL(forRoot: one.root)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 0.05)
+        saver.schedule(photos: [one.photo], root: one.root)
+        saver.flush()
+        try FileManager.default.removeItem(at: blocked)
+
+        saver.schedule(photos: [two.photo], root: two.root)
+        let deadline = Date().addingTimeInterval(5)
+        while saver.pendingPhotos(forRoot: one.root) != nil, Date() < deadline { usleep(10_000) }
+        XCTAssertEqual(index.loadCatalog(forRoot: one.root).records["a.jpg"]?.rating, 1)
+    }
+
+    func testPendingSnapshotIsReadableWithoutWaitingForTheSave() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 1)
+        // The outcome callback runs on the save queue, so blocking it stands in for a slow save.
+        let saveIsBusy = DispatchSemaphore(value: 0)
+        let finishSave = DispatchSemaphore(value: 0)
+        let saver = CatalogSaveCoordinator(index: index, delay: 0) { _ in
+            saveIsBusy.signal()
+            _ = finishSave.wait(timeout: .now() + 5)
+        }
+        saver.schedule(photos: [photo], root: root)
+        XCTAssertTrue(saveIsBusy.wait(timeout: .now() + 5) == .success)
+
+        var newer = photo
+        newer.rating = 5
+        let start = Date()
+        saver.schedule(photos: [newer], root: root)
+        XCTAssertEqual(saver.pendingPhotos(forRoot: root)?.first?.rating, 5)
+        XCTAssertTrue(Date().timeIntervalSince(start) < 2)
+        finishSave.signal(); finishSave.signal()
+        saver.flush()
+        XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 5)
+    }
+}

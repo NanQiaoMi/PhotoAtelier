@@ -3263,6 +3263,18 @@ public struct PhotoItem: Identifiable, Equatable {
         activeCopy != nil ? activeCopy?.lutIdentifier : lutIdentifier
     }
 
+    /// Stores live edits into whichever version is active. Editing a virtual copy
+    /// must never touch the master, and vice versa.
+    public mutating func storeActiveVersion(adjustments: AdjustmentSettings, lutIdentifier: String?) {
+        if let id = activeCopyID, let index = virtualCopies.firstIndex(where: { $0.id == id }) {
+            virtualCopies[index].adjustments = adjustments
+            virtualCopies[index].lutIdentifier = lutIdentifier
+        } else {
+            self.adjustments = adjustments
+            self.lutIdentifier = lutIdentifier
+        }
+    }
+
     /// Heuristic recommendation when the photo was analyzed, nil otherwise.
     public var qualityRecommendation: QualityRecommendation? { qualityReport?.recommendation }
 }
