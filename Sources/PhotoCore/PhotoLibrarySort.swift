@@ -1,6 +1,6 @@
 import Foundation
 
-/// 资料库会话内的排序维度。六项均只依赖 `PhotoItem` 的会话态属性，
+/// 资料库会话内的排序维度。六项均只依赖 `PhotoItem` 自身的属性，
 /// 不写入配方，也不改变任何版本门禁。
 public enum PhotoSortDimension: String, CaseIterable, Identifiable, Hashable {
     case filePath
@@ -80,8 +80,7 @@ public enum PhotoColorLabel: String, Codable, CaseIterable, Identifiable, Hashab
     }
 }
 
-/// 纯排序器。`colorLabel` 与 `isFlagged` 由调用方按 `PhotoItem.id` 注入，
-/// 因为这两项是 App 会话态，不属于 `PhotoItem` 本身。
+/// 纯排序器，只读取 `PhotoItem`。
 ///
 /// 升序语义：
 /// - 文件路径：`relativePath` 的本地化标准比较升序。
@@ -95,17 +94,12 @@ public enum PhotoColorLabel: String, Codable, CaseIterable, Identifiable, Hashab
 public enum PhotoLibrarySorter {
     public static func sorted(_ items: [PhotoItem],
                               by dimension: PhotoSortDimension,
-                              ascending: Bool,
-                              colorLabel: (String) -> PhotoColorLabel,
-                              isFlagged: (String) -> Bool) -> [PhotoItem] {
+                              ascending: Bool) -> [PhotoItem] {
         var indexed = items.enumerated().map { offset, item in
             (offset: offset, item: item)
         }
         indexed.sort { lhs, rhs in
-            let order = compare(lhs.item, rhs.item,
-                                by: dimension,
-                                colorLabel: colorLabel,
-                                isFlagged: isFlagged)
+            let order = compare(lhs.item, rhs.item, by: dimension)
             if order == 0 {
                 return lhs.offset < rhs.offset
             }
@@ -116,9 +110,7 @@ public enum PhotoLibrarySorter {
 
     private static func compare(_ lhs: PhotoItem,
                                 _ rhs: PhotoItem,
-                                by dimension: PhotoSortDimension,
-                                colorLabel: (String) -> PhotoColorLabel,
-                                isFlagged: (String) -> Bool) -> Int {
+                                by dimension: PhotoSortDimension) -> Int {
         switch dimension {
         case .filePath:
             switch lhs.relativePath.localizedStandardCompare(rhs.relativePath) {
@@ -134,9 +126,9 @@ public enum PhotoLibrarySorter {
             return compare(qualityRank(lhs.qualityRecommendation),
                            qualityRank(rhs.qualityRecommendation))
         case .colorLabel:
-            return compare(colorLabel(lhs.id).sortRank, colorLabel(rhs.id).sortRank)
+            return compare(lhs.colorLabel.sortRank, rhs.colorLabel.sortRank)
         case .flag:
-            return compare(booleanRank(isFlagged(lhs.id)), booleanRank(isFlagged(rhs.id)))
+            return compare(booleanRank(lhs.isFlagged), booleanRank(rhs.isFlagged))
         }
     }
 

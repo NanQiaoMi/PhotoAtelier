@@ -108,8 +108,7 @@ final class AppModel: ObservableObject {
     // P1-C culling session state: ratings/rejections/quality reports live on
     // `PhotoItem` and are deliberately never written to recipes or disk.
     @Published var cullFilter: PhotoCullFilter = .all
-    // G-03 资料库展示状态仅属于当前会话；色标与旗标按 `PhotoItem.id` 保存，
-    // 不写入配方、本地索引或磁盘。
+    // G-03 排序与布局仅属于当前会话，不写入配方、本地索引或磁盘。
     @Published var sortDimension: PhotoSortDimension = .filePath
     @Published var sortAscending = true
     @Published var libraryLayout: PhotoLibraryLayout = .list
@@ -119,8 +118,6 @@ final class AppModel: ObservableObject {
             if clamped != gridColumnCount { gridColumnCount = clamped }
         }
     }
-    @Published var photoColorLabels: [String: PhotoColorLabel] = [:]
-    @Published var photoFlags: Set<String> = []
     @Published var exportSelectionOptions = ExportSelectionOptions()
     @Published var autoCullBusy = false
     @Published var autoCullProgress: Double = 0
@@ -370,29 +367,24 @@ final class AppModel: ObservableObject {
         let filtered = PhotoSelection.filtered(photos, filter: cullFilter)
         return PhotoLibrarySorter.sorted(filtered,
                                          by: sortDimension,
-                                         ascending: sortAscending,
-                                         colorLabel: { self.photoColorLabels[$0] ?? .none },
-                                         isFlagged: { self.photoFlags.contains($0) })
+                                         ascending: sortAscending)
     }
 
     /// 当前操作目标是否全部带旗标；供工具栏按钮显示状态。
     var selectedPhotosAreFlagged: Bool {
-        let targets = cullingTargets
-        return !targets.isEmpty && targets.allSatisfy(photoFlags.contains)
+        let targets = cullingTargetIndices
+        return !targets.isEmpty && targets.allSatisfy { photos[$0].isFlagged }
     }
 
     /// 当前操作目标共用的色标；混合选中与空选中都显示为“无”。
     var selectedPhotosColorLabel: PhotoColorLabel {
-        let targets = cullingTargets
-        guard !targets.isEmpty else { return .none }
-        let labels = Set(targets.map { photoColorLabels[$0] ?? .none })
+        let labels = Set(cullingTargetIndices.map { photos[$0].colorLabel })
         return labels.count == 1 ? (labels.first ?? .none) : .none
     }
 
-    private var cullingTargets: [String] {
-        let targets = selectedIDs.isEmpty ? (selectedID.map { [$0] } ?? []) : Array(selectedIDs)
-        let existing = Set(photos.map(\.id))
-        return targets.filter(existing.contains)
+    private var cullingTargetIndices: [Int] {
+        let targets = selectedIDs.isEmpty ? Set(selectedID.map { [$0] } ?? []) : selectedIDs
+        return photos.indices.filter { targets.contains(photos[$0].id) }
     }
     var selectedOption: LUTOption? { lutOptions.first { $0.id == selectedLUT } }
     var activeMaskIndex: Int? { adjustments.masks.firstIndex { $0.id == selectedMask } }
@@ -566,8 +558,6 @@ final class AppModel: ObservableObject {
         autoCullBusy = false
         autoCullProgress = 0
         cullFilter = .all
-        photoColorLabels = [:]
-        photoFlags = []
         stopDeliveryServer()
     }
 
@@ -713,6 +703,8 @@ final class AppModel: ObservableObject {
                 if rec.matches(fileSize: size, modificationTimestamp: mtime) {
                     items[i].rating = rec.rating
                     items[i].isRejected = rec.isRejected
+                    items[i].isFlagged = rec.isFlagged
+                    items[i].colorLabel = rec.colorLabel
                     items[i].qualityReport = rec.qualityReport
                     items[i].adjustments = rec.adjustments
                     items[i].lutIdentifier = rec.lutIdentifier
@@ -729,6 +721,8 @@ final class AppModel: ObservableObject {
             guard let photo = byURL[items[i].url.standardizedFileURL] else { continue }
             items[i].rating = photo.rating
             items[i].isRejected = photo.isRejected
+            items[i].isFlagged = photo.isFlagged
+            items[i].colorLabel = photo.colorLabel
             items[i].qualityReport = photo.qualityReport
             items[i].adjustments = photo.adjustments
             items[i].lutIdentifier = photo.lutIdentifier
@@ -1613,17 +1607,17 @@ final class AppModel: ObservableObject {
             : "已取消废片标记。"
     }
 
-    /// G-03：色标仅存在于会话内存，按 `PhotoItem.id` 保存。
+    /// G-03：色标随照片写入本地索引，不写入配方或原片。
     func setPhotoColorLabel(_ label: PhotoColorLabel, for photoID: String) {
-        guard photos.contains(where: { $0.id == photoID }) else { return }
-        applyColorLabel(label, to: [photoID])
+        guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
+        applyColorLabel(label, to: [index])
         status = label == .none
             ? "已清除该照片的色标。"
             : "已为该照片设置色标「\(label.title)」。"
     }
 
     func setColorLabelForSelection(_ label: PhotoColorLabel) {
-        let targets = cullingTargets
+        let targets = cullingTargetIndices
         guard !targets.isEmpty else { return }
         applyColorLabel(label, to: targets)
         if targets.count > 1 {
@@ -1637,38 +1631,35 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func applyColorLabel(_ label: PhotoColorLabel, to photoIDs: [String]) {
-        for id in photoIDs {
-            if label == .none {
-                photoColorLabels.removeValue(forKey: id)
-            } else {
-                photoColorLabels[id] = label
-            }
-        }
+    private func applyColorLabel(_ label: PhotoColorLabel, to indices: [Int]) {
+        updatePhotos(at: indices) { $0.colorLabel = label }
     }
 
-    /// G-03：旗标仅存在于会话内存，按 `PhotoItem.id` 保存。
+    /// 在副本上改完再一次性发布，避免批量标记时逐张刷新界面。
+    private func updatePhotos(at indices: [Int], _ change: (inout PhotoItem) -> Void) {
+        var updated = photos
+        for index in indices { change(&updated[index]) }
+        photos = updated
+        saveCatalogDebounced()
+    }
+
+    /// G-03：旗标随照片写入本地索引，不写入配方或原片。
     func togglePhotoFlag(for photoID: String) {
-        guard photos.contains(where: { $0.id == photoID }) else { return }
-        if photoFlags.contains(photoID) {
-            photoFlags.remove(photoID)
-            status = "已取消该照片的旗标。"
-        } else {
-            photoFlags.insert(photoID)
-            status = "已为该照片添加旗标。"
-        }
+        guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
+        updatePhotos(at: [index]) { $0.isFlagged.toggle() }
+        status = photos[index].isFlagged ? "已为该照片添加旗标。" : "已取消该照片的旗标。"
     }
 
     func toggleSelectedPhotoFlags() {
-        let targets = cullingTargets
+        let targets = cullingTargetIndices
         guard !targets.isEmpty else { return }
-        if targets.allSatisfy(photoFlags.contains) {
-            photoFlags.subtract(targets)
+        if targets.allSatisfy({ photos[$0].isFlagged }) {
+            updatePhotos(at: targets) { $0.isFlagged = false }
             status = targets.count > 1
                 ? "已取消选中的 \(targets.count) 张照片旗标。"
                 : "已取消当前照片的旗标。"
         } else {
-            photoFlags.formUnion(targets)
+            updatePhotos(at: targets) { $0.isFlagged = true }
             status = targets.count > 1
                 ? "已为选中的 \(targets.count) 张照片添加旗标。"
                 : "已为当前照片添加旗标。"

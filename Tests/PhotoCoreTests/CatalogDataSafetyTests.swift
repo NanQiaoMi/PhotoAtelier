@@ -189,4 +189,88 @@ final class CatalogDataSafetyTests: XCTestCase {
         saver.flush()
         XCTAssertEqual(index.loadCatalog(forRoot: root).records["a.jpg"]?.rating, 5)
     }
+
+    // MARK: - Flags and colour labels
+
+    func testFlagAndEveryColorLabelSurviveSaving() throws {
+        var (root, photo) = try makePhoto(folder: "p")
+        for label in PhotoColorLabel.allCases {
+            photo.isFlagged = true
+            photo.colorLabel = label
+            try index.mergeAndSave(photos: [photo], forRoot: root)
+            let record = try XCTUnwrap(index.loadCatalog(forRoot: root).records["a.jpg"])
+            XCTAssertTrue(record.isFlagged)
+            XCTAssertEqual(record.colorLabel, label)
+        }
+    }
+
+    func testClearedMarksDoNotComeBack() throws {
+        var (root, photo) = try makePhoto(folder: "p", rating: 3)
+        photo.isFlagged = true
+        photo.colorLabel = .red
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        photo.isFlagged = false
+        photo.colorLabel = .none
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        let record = try XCTUnwrap(index.loadCatalog(forRoot: root).records["a.jpg"])
+        XCTAssertFalse(record.isFlagged)
+        XCTAssertEqual(record.colorLabel, .none)
+        XCTAssertEqual(record.rating, 3)
+    }
+
+    /// Rewrites the saved record of `a.jpg` as another app version would have.
+    private func editSavedRecord(root: URL, _ change: (inout [String: Any]) -> Void) throws {
+        let url = index.catalogURL(forRoot: root)
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var records = try XCTUnwrap(json["records"] as? [String: Any])
+        var record = try XCTUnwrap(records["a.jpg"] as? [String: Any])
+        change(&record)
+        records["a.jpg"] = record
+        json["records"] = records
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+    }
+
+    func testCatalogWrittenBeforeMarksWereSavedStillLoads() throws {
+        let (root, photo) = try makePhoto(folder: "p", rating: 4)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        try editSavedRecord(root: root) {
+            XCTAssertNotNil($0.removeValue(forKey: "isFlagged"))
+            XCTAssertNotNil($0.removeValue(forKey: "colorLabel"))
+        }
+        let loaded = try index.loadCatalogPreservingCorruption(forRoot: root)
+        XCTAssertNil(loaded.corruptBackup)
+        let record = try XCTUnwrap(loaded.catalog.records["a.jpg"])
+        XCTAssertEqual(record.rating, 4)
+        XCTAssertFalse(record.isFlagged)
+        XCTAssertEqual(record.colorLabel, .none)
+    }
+
+    func testUnknownColorLabelDoesNotCorruptTheCatalog() throws {
+        var (root, photo) = try makePhoto(folder: "p", rating: 4)
+        photo.isFlagged = true
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        try editSavedRecord(root: root) { $0["colorLabel"] = "teal" }
+        let loaded = try index.loadCatalogPreservingCorruption(forRoot: root)
+        XCTAssertNil(loaded.corruptBackup)
+        let record = try XCTUnwrap(loaded.catalog.records["a.jpg"])
+        XCTAssertEqual(record.rating, 4)
+        XCTAssertTrue(record.isFlagged)
+        XCTAssertEqual(record.colorLabel, .none)
+    }
+
+    func testMarksOfAFailedSaveAreWrittenOnRetry() throws {
+        var (root, photo) = try makePhoto(folder: "p")
+        photo.isFlagged = true
+        photo.colorLabel = .purple
+        let path = index.catalogURL(forRoot: root)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        let saver = CatalogSaveCoordinator(index: index, delay: 60)
+        saver.schedule(photos: [photo], root: root)
+        guard case .failure? = saver.flush().first?.result else { return XCTFail("save must fail") }
+        try FileManager.default.removeItem(at: path)
+        guard case .success? = saver.flush().first?.result else { return XCTFail("retry must succeed") }
+        let record = try XCTUnwrap(index.loadCatalog(forRoot: root).records["a.jpg"])
+        XCTAssertTrue(record.isFlagged)
+        XCTAssertEqual(record.colorLabel, .purple)
+    }
 }

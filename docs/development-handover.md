@@ -195,7 +195,7 @@ artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
 ### 4.4 M3 并行交付（2026-12-08）
 
 - **G-01 色阶 / 可选颜色 / 三原色校准**：`Sources/PhotoCore/GradeTools.swift`、`Models.swift`（v34 门禁）、`PhotoEngine.swift`（管线/报告/requiredVersion）、`ColorToolsPanel.swift` + `GradeToolsSupport.swift`（UI）、`GradeToolsTests.swift`（15 项）。中性组折叠为 `nil`，非中性才要求 v34。
-- **G-03 网格 / 六维排序 / 色标旗标**：`PhotoLibrarySort.swift`（纯排序与色标类型）、`AppModel.swift`（会话态）、`ContentView.swift`（列表/网格、排序控件、色标/旗标菜单）、`PhotoLibrarySortTests.swift`（8 项）。全部会话态，不写配方/索引/磁盘。
+- **G-03 网格 / 六维排序 / 色标旗标**：`PhotoLibrarySort.swift`（纯排序与色标类型）、`AppModel.swift`、`ContentView.swift`（列表/网格、排序控件、色标/旗标菜单）、`PhotoLibrarySortTests.swift`（8 项）。色标与旗标写入目录索引（ADR-018）；排序与布局为会话态；均不写配方。
 - **G-07 肤质预设**：`SkinTexturePresets.swift`（核心插值/反查）、`SkinTexturePresetSupport.swift` + `PortraitRetouchPanel.swift`（UI）、`SkinTexturePresetTests.swift`（13 项）。只写已有五个滑杆字段，不改配方版本。
 - **验证边界**：本机只有 CommandLineTools，已通过 PhotoCore 全量 `swiftc -typecheck`、PhotoAtelier 全量 `swiftc -typecheck`、`git diff --check`；临时行为探针 `PROBE_M3` 20/20 PASS（色阶端点/顺序、可选颜色方向与中性保护、校准方向、v33/v34 门禁、排序、肤质预设）；G-02 色彩统一探针在独立分支 7/7 PASS（本 PR 未包含该脚本）。**未执行 `swift test`**，877 项全量与 GUI 冒烟交远端 CI/完整 Xcode。
 
@@ -326,7 +326,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 - `artifacts/`、`build/`、`.build/`、`.agentteam/` 均 gitignored；证据不要提交。
 - 真实照片只读、不复制、不提交；最终交付/报告中不嵌入真实照片截图。
 - benchmark 数字为 debug 对象 + 合成语料 + 本机负载，不可当 release 吞吐或真实画质验收。
-- 评级/废片/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
+- 评级/废片/旗标/色标/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
   - 保存失败的快照留在内存，下次保存或退出时重试；退出时仍失败会弹窗让用户选择。
   - 索引损坏时原文件改名为 `*.corrupt-<UUID>.json`；存在但读不出时，本次会话不写入该文件夹。
 - 应用自检与 ui_smoke 的边界：只覆盖主路径/面板渲染，不覆盖滑杆/曲线/笔迹/GUI 点选等交互。
