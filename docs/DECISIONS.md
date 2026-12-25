@@ -62,6 +62,29 @@
 
 ---
 
+## ADR-011：色阶 / 可选颜色 / 三原色校准作为可选的 v34 配方组
+
+- **背景**：像素蛋糕对照矩阵中「色阶（levels）/ 可选颜色（9 色 CMYK）/ 校准（三原色）」是性价比最高的一组调色缺口；但新增字段必须保证 v1–v33 旧配方像素不变，且不能用「静默降级」把非中性参数塞进旧版本。
+- **决策**（`Sources/PhotoCore/GradeTools.swift` + `Models.swift` + `PhotoEngine.swift`）：
+  1. 新增 `AdjustmentSettings.gradeTools: GradeToolsSettings?`，内含可选 `levels` / `selectiveColor` / `calibration`；旧 JSON 缺失时解码为 `nil`，中性组也不会抬高配方版本。
+  2. 管线位置固定在现有 `colorTools`（曲线/HSL/分级）之后、`lensEffects` 之前：`levels → selectiveColor → calibration`；每个子引擎在非中性时才创建滤镜，中性聚合直接返回原 `CIImage` 对象。
+  3. `Recipe.validateVersion()` 支持 `1...34`，非中性 `gradeTools`（含 `automatic.baseline` / `automatic.referenceSettings`）在 `<34` 时抛错；`PhotoEngine.requiredRecipeVersion` 在任一作用域非中性时返回 34。
+  4. 色阶在显示编码 sRGB 上先主通道后 R/G/B；可选颜色用 OKLab 色相/彩度/明度权重做相对 CMYK 偏移；校准按线性 RGB 正通道占比旋转 OKLab 色相并缩放彩度。纯 Swift 求值与 CIKernel 使用同一公式，便于无 Xcode 环境做数值契约验证。
+- **影响**：v1–v33 旧配方像素路径不变；v34 保存时自动升级；报告复用 `ColorToolsReport.stages` 追加 `levels` / `selectiveColor` / `calibration`，不新增必填 JSON 字段。**未验证**：真实客片的审美标定；本机只能做 typecheck + 合成像素探针，`swift test` 与 GUI 仍交 CI/完整 Xcode。
+
+---
+
+## ADR-012：G-03 色标/旗标/排序与 G-07 肤质预设保持「会话态 / UI 宏」
+
+- **背景**：像素蛋糕的网格视图、六维排序、色标/旗标与肤质预设（哑光/缎面/水光）感知强、实现成本低；但它们不应污染配方结构与版本门禁，也不应把个人筛选习惯写进原片或交付清单。
+- **决策**：
+  1. G-03 的 `PhotoColorLabel` / `photoFlags` / 排序维度 / 网格列数全部是 `AppModel` 会话态，按 `PhotoItem.id` 保存；切换资料库时清空，不写入配方、本地索引或磁盘。
+  2. 纯排序逻辑放在 `PhotoLibrarySorter`，六维键与升降序语义由单测锁定；相等键用输入索引稳定打破平局，过滤后排序不修改源数组。
+  3. G-07 的 `SkinTexturePreset` 只是把已有 `skinSmoothing` / `gloss` / `texture` / `structure` / `dodgeBurn` 五个滑杆按程度插值，属于 UI 宏；不新增配方字段、不改 v33 门禁，套用后仍可逐项微调并 ⌘Z 撤销。
+- **影响**：这三项能力可独立回滚，不改变旧配方像素；色标/旗标不持久化是刻意取舍，避免在未完成本地索引迁移前引入新的磁盘契约。**未验证**：网格在极窄侧栏（6 列）下的视觉密度、真实客片的肤质预设审美标定。
+
+---
+
 ## ADR-016：目录索引按文件夹保留未写入快照，绝不静默覆盖或丢弃
 
 - **背景**：评级、调整与虚拟副本保存在目录索引 JSON 中。旧实现用单个延迟任务写盘，退出或换文件夹时会丢掉最后的修改；索引损坏时会被空记录覆盖；编辑虚拟副本会写进主版本。

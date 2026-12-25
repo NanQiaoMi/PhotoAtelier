@@ -69,6 +69,9 @@ struct SelectiveSyncSheet: View {
                             Toggle("色调与 RGB 曲线", isOn: $model.syncOptions.tonalCurves)
                             Toggle("8色相 HSL 微调", isOn: $model.syncOptions.hsl)
                             Toggle("色彩分级 (高光/阴影三色轮)", isOn: $model.syncOptions.colorGrading)
+                            Toggle("色阶 (主通道与红/绿/蓝)", isOn: $model.syncOptions.levels)
+                            Toggle("可选颜色 (9 色 CMYK)", isOn: $model.syncOptions.selectiveColor)
+                            Toggle("三原色校准", isOn: $model.syncOptions.calibration)
                             Toggle("3D 风格滤镜 (LUT 与色彩空间)", isOn: $model.syncOptions.lut)
                             Toggle("色彩协调 (Color Harmony)", isOn: $model.syncOptions.colorHarmony)
                         }

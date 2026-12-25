@@ -275,6 +275,10 @@ public struct AdjustmentSettings: Codable, Equatable {
     /// Optional for exact compatibility with recipes written before v11.
     /// Absent or neutral color tools (curves/HSL/grading) keep the pre-v11 path.
     public var colorTools: ColorToolsSettings? = nil
+    /// Optional for exact compatibility with recipes written before v34.
+    /// Absent or neutral settings (levels/selective color/calibration) keep the
+    /// pre-v34 path and do not raise the required recipe version.
+    public var gradeTools: GradeToolsSettings? = nil
     /// Optional for exact compatibility with recipes written before v11.
     /// Absent or neutral lens effects (vignette/CA) keep the pre-v11 path.
     public var lensEffects: LensEffectsSettings? = nil
@@ -2648,7 +2652,8 @@ public struct RepairBrushReport: Codable, Equatable {
 /// instead of omitting it. `nil` means no active color tool (pre-v11 path).
 public struct ColorToolsReport: Codable, Equatable {
     /// Names of the stages that ran, in pipeline order, e.g.
-    /// `["curves", "hsl", "grading", "lensEffects"]`.
+    /// `["curves", "hsl", "grading", "levels", "selectiveColor",
+    /// "calibration", "lensEffects"]`.
     public var stages: [String]
     public var vignetteAmount: Double
     public var chromaticAberration: Double
@@ -2833,6 +2838,7 @@ public struct Recipe: Codable, Equatable {
     /// Version 13 adds the heuristic make-up fields (lips/brows/blush/eyeshadow).
     /// Version 14 adds studio backdrop refinement and advanced make-up sculpting.
     /// Version 15 adds smart clothing wrinkle smoothing and crease removal.
+    /// Version 34 adds levels, selective color and primary calibration.
     public var version = 9
     public var adjustments: AdjustmentSettings
     public var export: ExportSettings
@@ -2848,8 +2854,14 @@ public struct Recipe: Codable, Equatable {
     }
 
     public func validateVersion() throws {
-        guard (1...33).contains(version) else {
+        guard (1...34).contains(version) else {
             throw AtelierError.invalidConfiguration("不支持的配方版本：\(version)")
+        }
+        let gradeToolGroups = [adjustments.gradeTools,
+                               automatic?.baseline.gradeTools,
+                               automatic?.referenceSettings.gradeTools]
+        guard version >= 34 || gradeToolGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
+            throw AtelierError.invalidConfiguration("非中性的色阶、可选颜色或三原色校准需要配方版本 34，不能静默降级。")
         }
         let facialBoneContourGroups = [adjustments.facialBoneContour,
                                        automatic?.baseline.facialBoneContour,

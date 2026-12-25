@@ -251,9 +251,9 @@ final class EyelidAegyoSalTests: XCTestCase {
         recipe.version = 23
         XCTAssertNoThrow(try recipe.validateVersion(), "Version 23 must validate successfully")
 
-        // Version 34 is future unsupported
-        recipe.version = 34
-        XCTAssertThrowsError(try recipe.validateVersion(), "Version 34 should be rejected")
+        // Version 35 is future unsupported
+        recipe.version = 35
+        XCTAssertThrowsError(try recipe.validateVersion(), "Version 35 should be rejected")
 
         // Required version calculation
         let reqV = PhotoEngine.requiredRecipeVersion(adjustments: recipe.adjustments, automatic: nil)

@@ -62,6 +62,33 @@ final class AdjustmentSyncTests: XCTestCase {
         XCTAssertFalse(none.skyEnhancement)
     }
 
+    /// Reads every option by reflection, so a newly added one cannot be forgotten in a preset.
+    private func enabledOptions(_ options: AdjustmentSyncOptions) -> Set<String> {
+        Set(Mirror(reflecting: options).children.compactMap { $0.value as? Bool == true ? $0.label : nil })
+    }
+
+    func testPresetsEnableNothingBeyondTheirPurpose() {
+        let color: Set<String> = ["whiteBalance", "tonalCurves", "hsl", "colorGrading", "levels", "selectiveColor",
+                                  "calibration", "colorHarmony", "lut"]
+        XCTAssertEqual(enabledOptions(.none), [])
+        XCTAssertEqual(enabledOptions(.colorGradingOnly), color)
+        XCTAssertEqual(enabledOptions(.landscapeOutdoor),
+                       color.union(["basicTone", "skyEnhancement", "lensAndVignette", "creativeEffects"]))
+    }
+
+    func testColorOnlySyncKeepsPortraitSettingsOfTheTarget() {
+        let source = AdjustmentSettings()
+        var target = AdjustmentSettings()
+        target.multiPerson = MultiPersonSettings()
+        target.eyeTeeth = EyeTeethRefinementSettings()
+        for options in [AdjustmentSyncOptions.none, .colorGradingOnly, .landscapeOutdoor] {
+            var lut = "none"
+            let merged = AdjustmentSyncEngine.merge(source: source, into: target, options: options, targetLUT: &lut)
+            XCTAssertEqual(merged.multiPerson, target.multiPerson)
+            XCTAssertEqual(merged.eyeTeeth, target.eyeTeeth)
+        }
+    }
+
     func testSelectiveMergeCopiesOnlySelectedModules() {
         var source = AdjustmentSettings()
         source.exposureEV = 1.25
@@ -104,6 +131,63 @@ final class AdjustmentSyncTests: XCTestCase {
         XCTAssertEqual(result.contrast, 1.0, "基础对比度未被选中，应保持目标原样。")
         XCTAssertEqual(result.portrait?.blemishStrength, 0.0, "人像精修未被选中，应保持目标原样。")
         XCTAssertEqual(result.sky?.enabled, false, "天空增强未被选中，应保持目标原样。")
+    }
+
+    private func gradeTools(_ amount: Double) -> GradeToolsSettings {
+        var selective = SelectiveColorSettings()
+        selective.red.cyan = amount
+        var calibration = CalibrationSettings()
+        calibration.blue.hue = amount
+        return GradeToolsSettings(levels: LevelsSettings(rgb: LevelsCurveSettings(gamma: 1 + amount)),
+                                  selectiveColor: selective, calibration: calibration)
+    }
+
+    private func mergedGradeTools(_ source: GradeToolsSettings?, into target: GradeToolsSettings?,
+                                  _ options: AdjustmentSyncOptions) -> GradeToolsSettings? {
+        var from = AdjustmentSettings(), to = AdjustmentSettings()
+        from.gradeTools = source
+        to.gradeTools = target
+        var lut = "none"
+        return AdjustmentSyncEngine.merge(source: from, into: to, options: options, targetLUT: &lut).gradeTools
+    }
+
+    func testGradeToolsFollowTheColorPresets() {
+        let source = gradeTools(0.2), target = gradeTools(0.4)
+        for options in [AdjustmentSyncOptions(), .allAdjustments, .portraitStudio, .landscapeOutdoor, .colorGradingOnly] {
+            XCTAssertEqual(mergedGradeTools(source, into: target, options), source)
+            XCTAssertEqual(mergedGradeTools(source, into: nil, options), source)
+        }
+        XCTAssertEqual(mergedGradeTools(source, into: target, .none), target)
+        XCTAssertNil(mergedGradeTools(source, into: nil, .none))
+    }
+
+    func testGradeToolsAreSyncedIndependently() {
+        let source = gradeTools(0.2), target = gradeTools(0.4)
+        var levels = AdjustmentSyncOptions.none, selective = levels, calibration = levels
+        levels.levels = true
+        selective.selectiveColor = true
+        calibration.calibration = true
+        XCTAssertEqual(mergedGradeTools(source, into: target, levels),
+                       GradeToolsSettings(levels: source.levels, selectiveColor: target.selectiveColor,
+                                          calibration: target.calibration))
+        XCTAssertEqual(mergedGradeTools(source, into: target, selective),
+                       GradeToolsSettings(levels: target.levels, selectiveColor: source.selectiveColor,
+                                          calibration: target.calibration))
+        XCTAssertEqual(mergedGradeTools(source, into: target, calibration),
+                       GradeToolsSettings(levels: target.levels, selectiveColor: target.selectiveColor,
+                                          calibration: source.calibration))
+    }
+
+    func testSyncingUnsetGradeToolsClearsTheTargetWithoutRaisingTheVersion() {
+        XCTAssertNil(mergedGradeTools(nil, into: gradeTools(0.4), .allAdjustments))
+        XCTAssertNil(mergedGradeTools(nil, into: nil, .allAdjustments))
+        XCTAssertNil(mergedGradeTools(GradeToolsSettings(levels: LevelsSettings()), into: nil, .allAdjustments),
+                     "中性参数不应让目标照片的配方升级到 v34")
+        var levels = AdjustmentSyncOptions.none
+        levels.levels = true
+        let kept = mergedGradeTools(nil, into: gradeTools(0.4), levels)
+        XCTAssertNil(kept?.levels)
+        XCTAssertEqual(kept?.calibration, gradeTools(0.4).calibration)
     }
 
     func testSelectiveMergeProtectsLocalMasksAndRepairBrushByDefault() {

@@ -193,9 +193,9 @@ final class JawChinReshapeTests: XCTestCase {
         recipe.version = 30
         XCTAssertNoThrow(try recipe.validateVersion())
 
-        // Future version 34 should fail
-        recipe.version = 34
-        XCTAssertThrowsError(try recipe.validateVersion(), "Version 34 is future unsupported")
+        // Future version 35 should fail
+        recipe.version = 35
+        XCTAssertThrowsError(try recipe.validateVersion(), "Version 35 is future unsupported")
 
         // PhotoEngine requiredRecipeVersion check
         let requiredVersion = PhotoEngine.requiredRecipeVersion(adjustments: recipe.adjustments, automatic: nil)

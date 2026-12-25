@@ -11,6 +11,7 @@ import SwiftUI
 /// instead of silently rendering nothing.
 struct PortraitRetouchPanel: View {
     @ObservedObject var model: AppModel
+    @State private var skinTexturePresetStrength: Double = 1.0
 
     private var settings: PortraitRefinementSettings {
         model.effectivePortrait(forPersonIndex: model.selectedPersonIndex)
@@ -179,6 +180,8 @@ struct PortraitRetouchPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             PortraitCard(module: .skinRetouch, model: model) {
                 VStack(alignment: .leading, spacing: 0) {
+                    skinTexturePresetSection
+                    separator
                     portraitSlider("磨皮", \.skinSmoothing)
                     portraitSlider("祛瑕疵", \.blemishStrength)
                     Toggle("保留痣 / 斑", isOn: keepSpotsBinding)
@@ -213,6 +216,123 @@ struct PortraitRetouchPanel: View {
                 bodySkinSection
             }
         }
+    }
+
+    // MARK: - G-07 肤质预设
+
+    private var skinTexturePresetSection: some View {
+        let matched = model.currentSkinTexturePresetMatch()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("肤质预设", systemImage: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                Spacer(minLength: 0)
+                Text("当前：\(matched?.title ?? "自定义")")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(matched == nil ? AtelierPalette.muted : AtelierPalette.accent)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background((matched == nil ? Color.white : AtelierPalette.accent).opacity(0.10))
+                    .clipShape(Capsule())
+            }
+
+            Text("预设是已有滑杆的宏，不新增配方字段、不改 v33 版本门禁；套用后仍可逐项微调。")
+                .font(.system(size: 8.5))
+                .foregroundColor(AtelierPalette.muted)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 6) {
+                ForEach(SkinTexturePreset.allCases) { preset in
+                    skinTexturePresetCard(preset, matched: matched == preset)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("套用程度")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(.white.opacity(0.8))
+                    Spacer()
+                    Text("\(Int((skinTexturePresetStrength * 100).rounded()))%")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(AtelierPalette.accent)
+                }
+                Slider(value: $skinTexturePresetStrength, in: 0...1, step: 0.01)
+                    .controlSize(.small)
+                HStack {
+                    Text("0% 不改变")
+                    Spacer()
+                    Text("100% 完全采用")
+                }
+                .font(.system(size: 8))
+                .foregroundColor(AtelierPalette.muted)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.bottom, 2)
+    }
+
+    private func skinTexturePresetCard(_ preset: SkinTexturePreset, matched: Bool) -> some View {
+        Button {
+            model.applySkinTexturePreset(preset, strength: skinTexturePresetStrength)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text(preset.title)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(matched ? AtelierPalette.accent : .white)
+                    if matched {
+                        Text("当前")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundColor(AtelierPalette.accent)
+                            .padding(.horizontal, 4).padding(.vertical, 0.5)
+                            .background(AtelierPalette.accent.opacity(0.16))
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.down.to.line.compact")
+                        .font(.system(size: 8))
+                        .foregroundColor(matched ? AtelierPalette.accent : AtelierPalette.muted)
+                }
+                Text(preset.summary)
+                    .font(.system(size: 8))
+                    .foregroundColor(AtelierPalette.muted)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(targetSummary(for: preset.target))
+                    .font(.system(size: 7.5, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(matched ? AtelierPalette.accent.opacity(0.12) : Color.black.opacity(0.16))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(matched ? AtelierPalette.accent.opacity(0.55) : Color.white.opacity(0.08),
+                                  lineWidth: matched ? 1.2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!canEdit)
+        .help("按当前套用程度套用\(preset.title)预设；可 ⌘Z 撤销")
+    }
+
+    private func targetSummary(for target: SkinTextureTarget) -> String {
+        [
+            "磨皮 \(presetPercent(target.skinSmoothing))",
+            "光泽 \(presetPercent(target.gloss))",
+            "纹理 \(presetPercent(target.texture))",
+            "立体 \(presetPercent(target.structure))",
+            "平整 \(presetPercent(target.dodgeBurn))"
+        ].joined(separator: " · ")
+    }
+
+    private func presetPercent(_ value: Double) -> String {
+        "\(Int((value * 100).rounded()))%"
     }
 
     private var boneCategoryView: some View {

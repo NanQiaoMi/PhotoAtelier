@@ -17,6 +17,15 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
     /// 3-way color wheels and color grading.
     public var colorGrading: Bool = true
 
+    /// Levels (master and per-channel black point, white point, gamma).
+    public var levels: Bool = true
+
+    /// Selective colour (CMYK offsets per colour band).
+    public var selectiveColor: Bool = true
+
+    /// Calibration of the three primaries.
+    public var calibration: Bool = true
+
     /// Color harmony rules.
     public var colorHarmony: Bool = true
 
@@ -121,6 +130,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
         tonalCurves: Bool = true,
         hsl: Bool = true,
         colorGrading: Bool = true,
+        levels: Bool = true,
+        selectiveColor: Bool = true,
+        calibration: Bool = true,
         colorHarmony: Bool = true,
         lut: Bool = true,
         portraitRetouch: Bool = true,
@@ -159,6 +171,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
         self.tonalCurves = tonalCurves
         self.hsl = hsl
         self.colorGrading = colorGrading
+        self.levels = levels
+        self.selectiveColor = selectiveColor
+        self.calibration = calibration
         self.colorHarmony = colorHarmony
         self.lut = lut
         self.portraitRetouch = portraitRetouch
@@ -201,6 +216,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             tonalCurves: true,
             hsl: true,
             colorGrading: true,
+            levels: true,
+            selectiveColor: true,
+            calibration: true,
             colorHarmony: true,
             lut: true,
             portraitRetouch: true,
@@ -244,6 +262,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             tonalCurves: true,
             hsl: true,
             colorGrading: true,
+            levels: true,
+            selectiveColor: true,
+            calibration: true,
             colorHarmony: true,
             lut: true,
             portraitRetouch: true,
@@ -287,6 +308,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             tonalCurves: true,
             hsl: true,
             colorGrading: true,
+            levels: true,
+            selectiveColor: true,
+            calibration: true,
             colorHarmony: true,
             lut: true,
             portraitRetouch: false,
@@ -299,6 +323,8 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             backdrop: false,
             petEnhancement: false,
             skyEnhancement: true,
+            multiPerson: false,
+            eyeTeeth: false,
             bodyReshape: false,
             eyelidAegyoSal: false,
             bokehBlur: false,
@@ -328,6 +354,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             tonalCurves: true,
             hsl: true,
             colorGrading: true,
+            levels: true,
+            selectiveColor: true,
+            calibration: true,
             colorHarmony: true,
             lut: true,
             portraitRetouch: false,
@@ -340,6 +369,8 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             backdrop: false,
             petEnhancement: false,
             skyEnhancement: false,
+            multiPerson: false,
+            eyeTeeth: false,
             bodyReshape: false,
             eyelidAegyoSal: false,
             bokehBlur: false,
@@ -369,6 +400,9 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             tonalCurves: false,
             hsl: false,
             colorGrading: false,
+            levels: false,
+            selectiveColor: false,
+            calibration: false,
             colorHarmony: false,
             lut: false,
             portraitRetouch: false,
@@ -381,6 +415,8 @@ public struct AdjustmentSyncOptions: Codable, Equatable {
             backdrop: false,
             petEnhancement: false,
             skyEnhancement: false,
+            multiPerson: false,
+            eyeTeeth: false,
             bodyReshape: false,
             eyelidAegyoSal: false,
             bokehBlur: false,
@@ -467,6 +503,16 @@ public enum AdjustmentSyncEngine {
                 tools.grading = srcTools.grading
                 result.colorTools = tools
             }
+        }
+
+        // 5b. Levels, selective colour & calibration. An unset source clears the target,
+        // and an all-neutral group stays nil so that it never raises the recipe version.
+        if options.levels || options.selectiveColor || options.calibration {
+            var tools = result.gradeTools ?? GradeToolsSettings()
+            if options.levels { tools.levels = source.gradeTools?.levels }
+            if options.selectiveColor { tools.selectiveColor = source.gradeTools?.selectiveColor }
+            if options.calibration { tools.calibration = source.gradeTools?.calibration }
+            result.gradeTools = tools.isNeutral ? nil : tools
         }
 
         // 6. Color harmony

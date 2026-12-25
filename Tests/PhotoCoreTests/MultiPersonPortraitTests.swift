@@ -204,9 +204,9 @@ final class MultiPersonPortraitTests: XCTestCase {
         recipe.version = 20
         XCTAssertNoThrow(try recipe.validateVersion(), "Recipe version 20 should validate successfully")
 
-        // Version 34 is currently invalid
-        recipe.version = 34
-        XCTAssertThrowsError(try recipe.validateVersion(), "Version > 33 should be rejected")
+        // Version 35 is currently invalid
+        recipe.version = 35
+        XCTAssertThrowsError(try recipe.validateVersion(), "Version > 34 should be rejected")
     }
 
     func testDefaultProfilesForAllDemographicRoles() {
