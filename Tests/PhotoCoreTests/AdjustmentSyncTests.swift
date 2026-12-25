@@ -62,6 +62,33 @@ final class AdjustmentSyncTests: XCTestCase {
         XCTAssertFalse(none.skyEnhancement)
     }
 
+    /// Reads every option by reflection, so a newly added one cannot be forgotten in a preset.
+    private func enabledOptions(_ options: AdjustmentSyncOptions) -> Set<String> {
+        Set(Mirror(reflecting: options).children.compactMap { $0.value as? Bool == true ? $0.label : nil })
+    }
+
+    func testPresetsEnableNothingBeyondTheirPurpose() {
+        let color: Set<String> = ["whiteBalance", "tonalCurves", "hsl", "colorGrading", "levels", "selectiveColor",
+                                  "calibration", "colorHarmony", "lut"]
+        XCTAssertEqual(enabledOptions(.none), [])
+        XCTAssertEqual(enabledOptions(.colorGradingOnly), color)
+        XCTAssertEqual(enabledOptions(.landscapeOutdoor),
+                       color.union(["basicTone", "skyEnhancement", "lensAndVignette", "creativeEffects"]))
+    }
+
+    func testColorOnlySyncKeepsPortraitSettingsOfTheTarget() {
+        let source = AdjustmentSettings()
+        var target = AdjustmentSettings()
+        target.multiPerson = MultiPersonSettings()
+        target.eyeTeeth = EyeTeethRefinementSettings()
+        for options in [AdjustmentSyncOptions.none, .colorGradingOnly, .landscapeOutdoor] {
+            var lut = "none"
+            let merged = AdjustmentSyncEngine.merge(source: source, into: target, options: options, targetLUT: &lut)
+            XCTAssertEqual(merged.multiPerson, target.multiPerson)
+            XCTAssertEqual(merged.eyeTeeth, target.eyeTeeth)
+        }
+    }
+
     func testSelectiveMergeCopiesOnlySelectedModules() {
         var source = AdjustmentSettings()
         source.exposureEV = 1.25
