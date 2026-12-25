@@ -326,7 +326,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 - `artifacts/`、`build/`、`.build/`、`.agentteam/` 均 gitignored；证据不要提交。
 - 真实照片只读、不复制、不提交；最终交付/报告中不嵌入真实照片截图。
 - benchmark 数字为 debug 对象 + 合成语料 + 本机负载，不可当 release 吞吐或真实画质验收。
-- 评级/废片/旗标/色标/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
+- 评级/废片/旗标/色标/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。原片被其他软件改动后仍沿用原有记录（ADR-019）。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
   - 保存失败的快照留在内存，下次保存或退出时重试；退出时仍失败会弹窗让用户选择。
   - 索引损坏时原文件改名为 `*.corrupt-<UUID>.json`；存在但读不出时，本次会话不写入该文件夹。
 - 应用自检与 ui_smoke 的边界：只覆盖主路径/面板渲染，不覆盖滑杆/曲线/笔迹/GUI 点选等交互。
