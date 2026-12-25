@@ -3205,11 +3205,14 @@ public struct PhotoItem: Identifiable, Equatable {
     public let url: URL
     public let relativePath: String
 
-    /// Session-only star rating (`0...5`) from the culling UI. Never written to
-    /// recipes, manifests or disk: a new library scan starts with no ratings.
+    // Culling marks. Saved in the folder catalog (`PhotoAttributeRecord`), never in
+    // recipes, delivery manifests or the original file.
+    /// Star rating (`0...5`).
     public var rating: Int = 0
-    /// Session-only "waste / reject" mark; the batch export can skip these.
+    /// "Waste / reject" mark; the batch export can skip these.
     public var isRejected: Bool = false
+    public var isFlagged: Bool = false
+    public var colorLabel: PhotoColorLabel = .none
     /// Session-only heuristic quality report from `QualityAnalyzer`; nil until the
     /// user runs auto-culling (or a caller injects one).
     public var qualityReport: QualityReport?
@@ -3232,6 +3235,7 @@ public struct PhotoItem: Identifiable, Equatable {
     public var id: String { url.path }
 
     public init(url: URL, relativePath: String, rating: Int = 0, isRejected: Bool = false,
+                isFlagged: Bool = false, colorLabel: PhotoColorLabel = .none,
                 qualityReport: QualityReport? = nil, adjustments: AdjustmentSettings? = nil,
                 lutIdentifier: String? = nil, virtualCopies: [VirtualCopy] = [],
                 activeCopyID: UUID? = nil, exportSuffix: String? = nil) {
@@ -3239,6 +3243,8 @@ public struct PhotoItem: Identifiable, Equatable {
         self.relativePath = relativePath
         self.rating = min(5, max(0, rating))
         self.isRejected = isRejected
+        self.isFlagged = isFlagged
+        self.colorLabel = colorLabel
         self.qualityReport = qualityReport
         self.adjustments = adjustments
         self.lutIdentifier = lutIdentifier

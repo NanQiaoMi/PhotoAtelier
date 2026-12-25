@@ -545,7 +545,7 @@ struct ContentView: View {
                                      ? .orange.opacity(0.9) : AtelierPalette.muted)
             }.buttonStyle(.plain)
                 .disabled(model.selectedPhoto == nil && model.selectedIDs.isEmpty)
-                .help("切换旗标（会话状态，不写入配方或磁盘）")
+                .help("切换旗标（保存在本机，不写入配方或原图）")
             Menu {
                 Button("清除色标") {
                     model.setColorLabelForSelection(.none)
@@ -572,7 +572,7 @@ struct ContentView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(model.selectedPhoto == nil && model.selectedIDs.isEmpty)
-            .help("设置会话色标（不写入配方或磁盘）")
+            .help("设置色标（保存在本机，不写入配方或原图）")
         }
     }
 
@@ -602,13 +602,13 @@ struct ContentView: View {
                     HStack(spacing: 5) {
                         Text(item.url.deletingPathExtension().lastPathComponent)
                             .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                        if let label = model.photoColorLabels[item.id], label != .none {
+                        if item.colorLabel != .none {
                             Circle()
-                                .fill(Self.colorLabelColor(label))
+                                .fill(Self.colorLabelColor(item.colorLabel))
                                 .frame(width: 6, height: 6)
-                                .help("色标：\(label.title)")
+                                .help("色标：\(item.colorLabel.title)")
                         }
-                        if model.photoFlags.contains(item.id) {
+                        if item.isFlagged {
                             Image(systemName: "flag.fill")
                                 .font(.system(size: 8, weight: .semibold))
                                 .foregroundColor(.orange.opacity(0.95))
@@ -731,8 +731,6 @@ struct ContentView: View {
     private func photoCard(_ item: PhotoItem, index: Int) -> some View {
         let isPrimary = model.selectedID == item.id
         let isSelected = model.selectedIDs.contains(item.id) || isPrimary
-        let colorLabel = model.photoColorLabels[item.id] ?? .none
-        let isFlagged = model.photoFlags.contains(item.id)
         let name = item.url.deletingPathExtension().lastPathComponent
         return Button {
             if NSEvent.modifierFlags.contains(.command) {
@@ -757,7 +755,7 @@ struct ContentView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 3) {
-                            if isFlagged {
+                            if item.isFlagged {
                                 Image(systemName: "flag.fill")
                                     .font(.system(size: 7, weight: .bold))
                                     .foregroundColor(.orange.opacity(0.95))
@@ -789,12 +787,12 @@ struct ContentView: View {
                         .foregroundColor(item.rating > 0
                                          ? .yellow.opacity(0.9) : AtelierPalette.muted.opacity(0.5))
                     Spacer(minLength: 0)
-                    if colorLabel != .none {
+                    if item.colorLabel != .none {
                         Circle()
-                            .fill(Self.colorLabelColor(colorLabel))
+                            .fill(Self.colorLabelColor(item.colorLabel))
                             .frame(width: 6, height: 6)
                     }
-                    if isFlagged {
+                    if item.isFlagged {
                         Image(systemName: "flag.fill")
                             .font(.system(size: 7, weight: .semibold))
                             .foregroundColor(.orange.opacity(0.95))
@@ -819,12 +817,12 @@ struct ContentView: View {
         Menu("色标") {
             ForEach(PhotoColorLabel.allCases) { label in
                 Button(colorLabelMenuTitle(label,
-                                           current: model.photoColorLabels[item.id] ?? .none)) {
+                                           current: item.colorLabel)) {
                     model.setPhotoColorLabel(label, for: item.id)
                 }
             }
         }
-        Button(model.photoFlags.contains(item.id) ? "取消旗标" : "添加旗标") {
+        Button(item.isFlagged ? "取消旗标" : "添加旗标") {
             model.togglePhotoFlag(for: item.id)
         }
         Menu("评级") {

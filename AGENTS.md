@@ -17,7 +17,7 @@
 | `Sources/PhotoCore/` | 核心图像处理与业务引擎：`PhotoEngine.swift`（主处理管线）、`Models.swift`（配方结构与 v1–v34 版本门禁）、色彩/曲线/色阶/可选颜色/三原色校准/LUT/创意效果/局部蒙版/人像精修与五官骨相微雕/景深/天空/批处理/交付服务 |
 | `Sources/PhotoAtelier/` | SwiftUI 原生界面与交互状态：`ContentView.swift`、`AppModel.swift`、`PhotoCanvas.swift`、`PortraitRetouchPanel.swift`、`PresetShelfView.swift` 及各专项面板与冒烟脚本入口 |
 | `Sources/CLensfunBridge/` | Lensfun 0.3.4 C 语言动态库桥接层（依赖 `.dependencies/lensfun`） |
-| `Tests/PhotoCoreTests/` | 单元、像素兼容与回归测试集（基线 **841** 项 + G-01/G-03/G-07 新增 **36** 项 = **877** 项；本机无 XCTest，新增项待 CI 执行） |
+| `Tests/PhotoCoreTests/` | 单元、像素兼容与回归测试集（当前共 **944** 项测试） |
 | `Scripts/` | `prepare_lensfun.py`（固定 wheel 拉取与校验）、`build_app.sh` / `verify_app.py`（签名打包与合规校验）、`ui_smoke.sh`（GUI 冒烟）、`evaluate_aesthetic.swift`（审美切片评测） |
 | `.github/workflows/ci.yml` | GitHub Actions macOS 构建与全量测试工作流 |
 | `docs/` | 差距分析、实拍自然度复盘（`p2-face-naturalness-gap-analysis.md`）、RAW 评估（`raw-engine-evaluation.md`）、开发交接（`development-handover.md`）与关键架构决策（`DECISIONS.md`） |
@@ -67,5 +67,5 @@ codesign --verify --deep --strict build/PhotoAtelier.app
 2. **禁止提交私密与衍生文件**：严禁将真实用户照片、`.env`/密钥、`.dependencies/`、`artifacts/`、`build/`、`.build/` 提交进 Git 仓库。
 3. **测试 `CIContext` 构造规范**：严禁在 `XCTestCase` 实例属性中非惰性创建 `CIContext` 或 `PhotoEngine`；统一使用 `private static let` 惰性共享，防止 XCTest 套件发现阶段并发创建大量 GPU 上下文触发 `IOAccelerator` 崩溃。
 4. **测试断言红线**：严禁为了“让测试变绿”而删改、跳过或放宽合理断言；如遇跨后端浮点精度差异，应排查着色器数值实现（参考 `TonalCurve.swift` 的 `refinedReciprocal` 与 `* 0.0625`）。
-5. **目录索引数据安全**：评级、调整与虚拟副本的写盘一律经 `CatalogSaveCoordinator`，读改写一律经 `PhotoLibraryIndex.mergeAndSave` / `loadCatalogPreservingCorruption`；严禁用空索引覆盖损坏或读不出的文件，严禁丢弃保存失败的快照，严禁在退出以外的主线程路径调用 `flush()`（契约见 `docs/DECISIONS.md` ADR-016）。
+5. **目录索引数据安全**：评级、旗标、色标、调整与虚拟副本的写盘一律经 `CatalogSaveCoordinator`，读改写一律经 `PhotoLibraryIndex.mergeAndSave` / `loadCatalogPreservingCorruption`；严禁用空索引覆盖损坏或读不出的文件，严禁丢弃保存失败的快照，严禁在退出以外的主线程路径调用 `flush()`（契约见 `docs/DECISIONS.md` ADR-016）。
 6. **撤销归属**：撤销步骤必须记在被编辑的照片版本名下（`VersionedUndoHistory`）；影响多张照片或增删副本的操作须记为 `LibraryEdit`，严禁把快照恢复到其他照片（契约见 `docs/DECISIONS.md` ADR-017）。

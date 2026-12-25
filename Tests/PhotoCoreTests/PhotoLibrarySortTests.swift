@@ -23,11 +23,13 @@ final class PhotoLibrarySortTests: XCTestCase {
                              ascending: Bool,
                              labels: [String: PhotoColorLabel] = [:],
                              flags: Set<String> = []) -> [String] {
-        PhotoLibrarySorter.sorted(items,
-                                  by: dimension,
-                                  ascending: ascending,
-                                  colorLabel: { labels[$0] ?? .none },
-                                  isFlagged: { flags.contains($0) })
+        let marked = items.map { item -> PhotoItem in
+            var item = item
+            item.colorLabel = labels[item.id] ?? .none
+            item.isFlagged = flags.contains(item.id)
+            return item
+        }
+        return PhotoLibrarySorter.sorted(marked, by: dimension, ascending: ascending)
             .map(\.relativePath)
     }
 
@@ -112,9 +114,7 @@ final class PhotoLibrarySortTests: XCTestCase {
     }
 
     func testEmptySingleAndEqualKeysKeepInputOrder() {
-        XCTAssertTrue(PhotoLibrarySorter.sorted([], by: .rating, ascending: true,
-                                                  colorLabel: { _ in .none },
-                                                  isFlagged: { _ in false }).isEmpty)
+        XCTAssertTrue(PhotoLibrarySorter.sorted([], by: .rating, ascending: true).isEmpty)
 
         let single = photo("single.png", rating: 4)
         XCTAssertEqual(sortedNames([single], by: .rating, ascending: false), ["single.png"])

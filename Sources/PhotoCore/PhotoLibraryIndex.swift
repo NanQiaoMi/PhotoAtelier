@@ -9,6 +9,8 @@ public struct PhotoAttributeRecord: Codable, Equatable {
     public var modificationTimestamp: TimeInterval
     public var rating: Int
     public var isRejected: Bool
+    public var isFlagged: Bool
+    public var colorLabel: PhotoColorLabel
     public var qualityReport: QualityReport?
     public var adjustments: AdjustmentSettings?
     public var lutIdentifier: String?
@@ -21,6 +23,8 @@ public struct PhotoAttributeRecord: Codable, Equatable {
         modificationTimestamp: TimeInterval,
         rating: Int = 0,
         isRejected: Bool = false,
+        isFlagged: Bool = false,
+        colorLabel: PhotoColorLabel = .none,
         qualityReport: QualityReport? = nil,
         adjustments: AdjustmentSettings? = nil,
         lutIdentifier: String? = nil,
@@ -32,6 +36,8 @@ public struct PhotoAttributeRecord: Codable, Equatable {
         self.modificationTimestamp = modificationTimestamp
         self.rating = max(0, min(5, rating))
         self.isRejected = isRejected
+        self.isFlagged = isFlagged
+        self.colorLabel = colorLabel
         self.qualityReport = qualityReport
         self.adjustments = adjustments
         self.lutIdentifier = lutIdentifier
@@ -41,6 +47,7 @@ public struct PhotoAttributeRecord: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case relativePath, fileSize, modificationTimestamp, rating, isRejected
+        case isFlagged, colorLabel
         case qualityReport, adjustments, lutIdentifier, virtualCopies, updatedAt
     }
 
@@ -51,6 +58,10 @@ public struct PhotoAttributeRecord: Codable, Equatable {
         modificationTimestamp = try container.decode(TimeInterval.self, forKey: .modificationTimestamp)
         rating = try container.decodeIfPresent(Int.self, forKey: .rating) ?? 0
         isRejected = try container.decodeIfPresent(Bool.self, forKey: .isRejected) ?? false
+        isFlagged = try container.decodeIfPresent(Bool.self, forKey: .isFlagged) ?? false
+        // An unknown label must not make the whole catalog look corrupt.
+        colorLabel = try container.decodeIfPresent(String.self, forKey: .colorLabel)
+            .flatMap(PhotoColorLabel.init(rawValue:)) ?? .none
         qualityReport = try container.decodeIfPresent(QualityReport.self, forKey: .qualityReport)
         adjustments = try container.decodeIfPresent(AdjustmentSettings.self, forKey: .adjustments)
         lutIdentifier = try container.decodeIfPresent(String.self, forKey: .lutIdentifier)
@@ -86,7 +97,7 @@ public struct FolderCatalog: Codable, Equatable {
     }
 }
 
-/// Manages offline, non-destructive persistence of photo ratings, rejection status,
+/// Manages offline, non-destructive persistence of photo ratings, rejection status, flags, colour labels,
 /// and AI quality reports in ~/Library/Application Support/PhotoAtelier/catalogs/.
 public final class PhotoLibraryIndex {
     public let storageDirectory: URL
@@ -172,6 +183,8 @@ public final class PhotoLibraryIndex {
             updateRecord(in: &catalog, for: photo.url, relativeTo: root) { rec in
                 rec.rating = photo.rating
                 rec.isRejected = photo.isRejected
+                rec.isFlagged = photo.isFlagged
+                rec.colorLabel = photo.colorLabel
                 rec.qualityReport = photo.qualityReport
                 rec.adjustments = photo.adjustments
                 rec.lutIdentifier = photo.lutIdentifier
