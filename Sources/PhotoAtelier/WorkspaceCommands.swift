@@ -87,6 +87,7 @@ final class WorkspaceKeyMonitor {
     deinit { stop() }
 
     private static func handle(_ event: NSEvent, model: AppModel) -> Bool {
+        if selectsAll(event, model: model) { return true }
         guard let shortcut = WorkspaceShortcut(characters: event.charactersIgnoringModifiers ?? "",
                                                keyCode: event.keyCode, modifiers: event.modifierFlags) else { return false }
         if event.type == .keyUp {
@@ -99,6 +100,16 @@ final class WorkspaceKeyMonitor {
               shortcut != .showOriginal || workspace == .edit else { return false }
         // Holding a key must not switch a mark on and off.
         if !event.isARepeat || shortcut == .step(1) || shortcut == .step(-1) { shortcut.perform(on: model) }
+        return true
+    }
+
+    /// Command-A marks the photos on screen; the Edit menu's own item only knows text.
+    private static func selectsAll(_ event: NSEvent, model: AppModel) -> Bool {
+        guard event.type == .keyDown, event.charactersIgnoringModifiers == "a",
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              model.interface.workspace == .cull, let window = event.window, window.attachedSheet == nil,
+              !window.isSheet, !(window is NSPanel), accepts(window.firstResponder) else { return false }
+        model.selectedIDs = Set(model.visiblePhotos.map(\.id))
         return true
     }
 

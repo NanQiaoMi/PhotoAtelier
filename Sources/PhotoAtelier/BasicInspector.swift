@@ -92,7 +92,9 @@ struct BasicInspector: View {
         Group {
         PanelHeading(title: "镜头与几何", icon: "viewfinder", size: .body, spacing: 17)
         Toggle("镜头畸变校正", isOn: $model.adjustments.lensCorrection).toggleStyle(AtelierToggle(.switch)).controlSize(.mini).font(.atelier(.body)).classicPadding(.bottom, 13)
-        Group {
+        // Nothing below has an effect while the correction is off.
+        if model.adjustments.lensCorrection || !AtelierTheme.isWorkspace {
+            Group {
             Button { showLensPicker = true } label: {
                 HStack {
                     Text(lensProfileName).font(.atelier(.label)).lineLimit(2)
@@ -100,16 +102,17 @@ struct BasicInspector: View {
                 }.padding(9).background(AtelierTheme.isWorkspace ? AtelierPalette.fillButton : AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             }.buttonStyle(.plain)
             HStack {
-                Text("焦距 mm").font(.atelier(.caption))
+                Text("焦距 mm").font(.atelier(.caption)).foregroundColor(AtelierTheme.isWorkspace ? AtelierPalette.muted : nil)
                 TextField("自动", value: $model.adjustments.lensFocalLength, format: .number)
                     .panelField().font(.atelier(.label))
-                Text("裁切系数").font(.atelier(.caption))
+                Text("裁切系数").font(.atelier(.caption)).foregroundColor(AtelierTheme.isWorkspace ? AtelierPalette.muted : nil)
                 TextField("自动", value: $model.adjustments.lensCropFactor, format: .number)
                     .panelField().font(.atelier(.label))
             }.classicPadding(.top, 9)
             Text("0 表示读取拍摄信息。JPEG 可能已被机内校正，确认后再启用；无可靠配置会跳过。")
                 .hintText(4).padding(.vertical, 11)
-        }.disabled(!model.adjustments.lensCorrection)
+            }.disabled(!model.adjustments.lensCorrection)
+        }
         Toggle("自动水平校正", isOn: $model.adjustments.autoStraighten).toggleStyle(AtelierToggle(.switch)).controlSize(.mini).font(.atelier(.body)).classicPadding(.bottom, 13)
         AdjustmentSlider(title: "手动旋转", value: $model.adjustments.rotationDegrees, range: -12...12, suffix: "°")
         AdjustmentSlider(title: "垂直透视", value: $model.adjustments.verticalPerspective, range: -0.3...0.3)
@@ -127,7 +130,7 @@ struct BasicInspector: View {
     }
 
     private var lensProfileName: String {
-        guard let id = model.adjustments.lensProfileID else { return "自动识别镜头 · EXIF" }
-        return LensCorrection.shared.profiles.first(where: { $0.id == id }).map { $0.maker + " " + $0.name } ?? "配置不可用 · 重新选择"
+        guard let id = model.adjustments.lensProfileID else { return AtelierTheme.isWorkspace ? "自动识别镜头" : "自动识别镜头 · EXIF" }
+        return LensCorrection.shared.profiles.first(where: { $0.id == id }).map { $0.maker + " " + $0.name } ?? (AtelierTheme.isWorkspace ? "找不到这支镜头，请重新选择" : "配置不可用 · 重新选择")
     }
 }

@@ -41,6 +41,11 @@ struct EditWorkspace: View {
                 }
                 // A new tool starts at its top.
                 .id(interface.tool)
+                // Rows fade out under the title instead of being cut through.
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [AtelierPalette.panel, AtelierPalette.panel.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 10).allowsHitTesting(false)
+                }
                 .disabled(delivery.batchRunning)
             }.frame(width: 316).background(AtelierPalette.panel)
         }

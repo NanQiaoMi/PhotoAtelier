@@ -183,14 +183,13 @@ struct StyleStrip: View {
     @ObservedObject var previews: StylePreviewController
     @State private var group = "all"
 
-    private var groups: [(value: String, title: String)] {
+    static func groups(of options: [LUTOption]) -> [(value: String, title: String)] {
         var all = [("all", "全部")]
-        let named: [(LUTPresetGroup, String)] = [(.camera, "相机"), (.portrait, "人像"), (.cinematic, "电影"),
-                                                 (.natural, "自然"), (.landscape, "风光"), (.monochrome, "黑白")]
-        for (group, title) in named where model.lutOptions.contains(where: { $0.group == group }) {
-            all.append((group.rawValue, title))
+        for group in [LUTPresetGroup.camera, .portrait, .cinematic, .natural, .landscape, .monochrome]
+        where options.contains(where: { $0.group == group }) {
+            all.append((group.rawValue, group.title))
         }
-        if model.lutOptions.contains(where: { $0.path != nil }) { all.append(("custom", "导入")) }
+        if options.contains(where: { $0.path != nil }) { all.append(("custom", "导入")) }
         return all
     }
 
@@ -205,7 +204,7 @@ struct StyleStrip: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                SegmentBar(options: groups, selection: $group).fixedSize()
+                SegmentBar(options: Self.groups(of: model.lutOptions), selection: $group).fixedSize()
                 Spacer()
                 if previews.busy { ProgressView().controlSize(.mini) }
                 Button("对比全部") { model.showStyleBrowser = true }.buttonStyle(FlatButtonStyle(isQuiet: true))

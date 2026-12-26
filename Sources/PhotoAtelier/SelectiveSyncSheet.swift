@@ -1,3 +1,4 @@
+import PhotoCore
 import SwiftUI
 
 /// P2-K: Modal sheet for selective adjustment synchronization across multiple selected photos.
@@ -6,6 +7,10 @@ struct SelectiveSyncSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if AtelierTheme.isWorkspace { workspaceBody } else { classicBody }
+    }
+
+    private var classicBody: some View {
         VStack(spacing: 0) {
             // Header
             HStack {
@@ -197,5 +202,134 @@ struct SelectiveSyncSheet: View {
             .background(Color(NSColor.windowBackgroundColor))
         }
         .frame(width: 580, height: 600)
+    }
+}
+
+// MARK: - New interface
+
+extension SelectiveSyncSheet {
+    private typealias Options = AdjustmentSyncOptions
+    private typealias Item = (title: String, detail: String, key: WritableKeyPath<AdjustmentSyncOptions, Bool>)
+
+    private static let groups: [(title: String, note: String?, items: [Item])] = [
+        ("光线与颜色", nil, [
+            ("光线", "曝光、对比度、高光、阴影、饱和度", \.basicTone), ("白平衡", "冷暖、色调", \.whiteBalance),
+            ("曲线", "亮度与红绿蓝曲线", \.tonalCurves), ("分色调整", "八种颜色的色相、饱和度、亮度", \.hsl),
+            ("颜色分级", "阴影、中间调、高光的色轮", \.colorGrading), ("色阶", "主通道与红绿蓝", \.levels),
+            ("可选颜色", "九种颜色的油墨比例", \.selectiveColor), ("三原色校准", "红、绿、蓝原色", \.calibration),
+            ("风格", "所选风格与强度", \.lut), ("色彩协调", "配色关系", \.colorHarmony)]),
+        ("人像", nil, [
+            ("磨皮与质感", "磨皮、平整、祛瑕疵、亮眼、肤色", \.portraitRetouch), ("多人分别精修", "每个人各自的参数", \.multiPerson),
+            ("脸型", "脸型预设、颅顶、下巴与五官", \.facialReshape), ("祛皱与去油光", "黑眼圈、眼袋、法令纹、抬头纹", \.facialZonal),
+            ("眼神与牙齿", "眼神光、红血丝、眼镜反光、牙齿", \.eyeTeeth), ("双眼皮与卧蚕", "双眼皮样式、卧蚕", \.eyelidAegyoSal),
+            ("妆容", "唇色、眉毛、腮红、眼影、眼线、美瞳", \.makeup), ("头发", "发缝、光泽、柔顺、碎发", \.hair),
+            ("发色与白发", "白发、发色统一、染发色", \.hairColor), ("胡须与痣", "唇毛、胡青、特征痣", \.facialHair),
+            ("嘴唇与表情", "微笑、唇形、人中", \.expression), ("眼型", "眼角、眼距、对称", \.eyeShape),
+            ("鼻子", "鼻翼、鼻头、鼻梁", \.noseReshape), ("下颌与下巴", "下颌角、下巴、下颌缘", \.jawChinReshape),
+            ("太阳穴与颧骨", "太阳穴、颧骨、面颊", \.facialContour), ("眉毛", "眉尾、粗细、对称", \.eyebrowReshape),
+            ("骨相光影", "高光、侧影、修容", \.facialBoneContour)]),
+        ("身体与场景", nil, [
+            ("身形", "颈、肩、腰、腿、手臂", \.bodyReshape), ("身体皮肤", "颈纹、手背、身体磨皮", \.bodySkin),
+            ("衣物", "褶皱平整", \.clothing), ("背景修复", "影棚背景的折痕与污渍", \.backdrop),
+            ("天空", "天色、晚霞、换天空", \.skyEnhancement), ("宠物", "毛发、眼睛、鼻吻", \.petEnhancement)]),
+        ("镜头与质感", nil, [
+            ("暗角与色差", "暗角、边缘色差", \.lensAndVignette), ("背景虚化", "光圈、光斑", \.bokehBlur),
+            ("质感", "颗粒、辉光、褪色", \.creativeEffects)]),
+        ("跟构图有关", "每张照片的构图不同，同步后位置可能对不上。", [
+            ("局部选区", "画笔、径向、线性等选区", \.localMasks), ("修复笔迹", "修补与仿制", \.repairBrush),
+            ("裁剪与旋转", "裁剪、旋转、透视", \.geometry), ("证件照", "背景与尺寸", \.certificatePhoto)])
+    ]
+
+    private var chosen: Int {
+        Self.groups.flatMap(\.items).filter { model.syncOptions[keyPath: $0.key] }.count
+    }
+
+    private var others: Int {
+        model.selectedIDs.filter { $0 != model.selectedID }.count
+    }
+
+    private var workspaceBody: some View {
+        SheetFrame(title: "同步到另外 \(others) 张照片", size: CGSize(width: 620, height: 680)) {
+            Text("以 \(model.selectedPhoto?.url.lastPathComponent ?? "当前调整") 为准")
+                .font(.atelier(.label)).foregroundColor(AtelierPalette.muted).lineLimit(1).truncationMode(.middle)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    preset("全部", .allAdjustments); preset("人像", .portraitStudio)
+                    preset("风光", .landscapeOutdoor); preset("只要颜色", .colorGradingOnly)
+                    Spacer()
+                    Button("清空") { model.syncOptions = .none }.buttonStyle(FlatButtonStyle(isQuiet: true))
+                }.padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 8)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(Self.groups, id: \.title) { group in
+                            section(group.title, note: group.note, items: group.items)
+                        }
+                    }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+                }
+            }
+        } actions: {
+            Text("没勾选的项目保持每张照片原样").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
+            Spacer()
+            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("同步 \(chosen) 项") { sync() }
+                .buttonStyle(FlatButtonStyle(isProminent: true)).keyboardShortcut(.defaultAction)
+                .disabled(others == 0 || chosen == 0)
+        }
+    }
+
+    private func sync() {
+        model.syncAdjustments(source: model.adjustments, sourceLUT: model.selectedLUT,
+                              targetIDs: Array(model.selectedIDs), options: model.syncOptions, actionTitle: "同步调整设置")
+        dismiss()
+    }
+
+    private func preset(_ title: String, _ options: Options) -> some View {
+        TileButton(title: title, isSelected: model.syncOptions == options) { model.syncOptions = options }.frame(width: 84)
+    }
+
+    private func section(_ title: String, note: String?, items: [Item]) -> some View {
+        let all = items.allSatisfy { model.syncOptions[keyPath: $0.key] }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.atelier(.heading, weight: .semibold))
+                Spacer()
+                Button(all ? "全不选" : "全选") { for item in items { model.syncOptions[keyPath: item.key] = !all } }
+                    .buttonStyle(FlatButtonStyle(isQuiet: true)).padding(.trailing, -8)
+            }
+            if let note { Text(note).statusText() }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 2) {
+                ForEach(items, id: \.title) { item in
+                    CheckRow(title: item.title, isOn: $model.syncOptions[dynamicMember: item.key]).help(item.detail)
+                }
+            }
+        }
+    }
+}
+
+/// A tick in front of a name, for long lists of things to include.
+private struct CheckRow: View {
+    let title: String
+    @Binding var isOn: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: AtelierRadius.small)
+                    .fill(isOn ? AtelierPalette.knob : hovering ? AtelierPalette.track : AtelierPalette.fillStrong)
+                    .frame(width: 15, height: 15)
+                    .overlay {
+                        if isOn {
+                            Image(systemName: "checkmark").font(.atelierIcon(.arrow, weight: .bold)).foregroundColor(.black.opacity(0.8))
+                        }
+                    }
+                Text(title).font(.atelier(.label)).lineLimit(1)
+                    .foregroundColor(isOn || hovering ? AtelierPalette.ink : AtelierPalette.muted)
+                Spacer(minLength: 0)
+            }.frame(height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }

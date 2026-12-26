@@ -10,7 +10,11 @@ struct TetheredWatchSheet: View {
         self.model = model
     }
 
-    public var body: some View {
+    var body: some View {
+        if AtelierTheme.isWorkspace { workspaceBody } else { classicBody }
+    }
+
+    private var classicBody: some View {
         VStack(alignment: .leading, spacing: 18) {
             // Header
             HStack(alignment: .center) {
@@ -225,6 +229,68 @@ struct TetheredWatchSheet: View {
                 Text(title).font(.atelier(.body, weight: .medium)).foregroundColor(AtelierPalette.ink)
                 Text(text).font(.atelier(.label)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
             }
+        }
+    }
+}
+
+// MARK: - New interface
+
+extension TetheredWatchSheet {
+    private var workspaceBody: some View {
+        SheetFrame(title: "联机拍摄", size: CGSize(width: 520, height: 430)) {
+            Circle().fill(model.tetheredState.isWatching ? AtelierPalette.accent : AtelierPalette.track).frame(width: 7, height: 7)
+            Text(shortStatus).font(.atelier(.label)).foregroundColor(AtelierPalette.muted).lineLimit(1)
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("让相机软件把新照片存进一个文件夹，光屿会自动导入并套用当前调整。")
+                        .font(.atelier(.body)).foregroundColor(AtelierPalette.inkSoft)
+                        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                    Button { model.chooseTetheredFolder() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder")
+                            Text(model.tetheredConfig.folderURL?.lastPathComponent ?? "选择相机存照片的文件夹…")
+                            Spacer(minLength: 0)
+                        }
+                    }.help(model.tetheredConfig.folderURL?.path ?? "").padding(.bottom, 10)
+                    if case .error(let message) = model.tetheredState {
+                        Text(message).font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Toggle("自动显示最新一张", isOn: $model.tetheredConfig.autoSelectLatest)
+                    Toggle("包含子文件夹", isOn: $model.tetheredConfig.includeSubfolders)
+                    LineSlider(title: "等待写完", value: $model.tetheredConfig.fileStabilityDelay, range: 0.2...2, neutral: nil,
+                               text: String(format: "%.1f 秒", model.tetheredConfig.fileStabilityDelay), isModified: false)
+                        .help("照片写入停下多久后才读取；RAW 文件大或读卡慢时可以调长")
+                    DisclosureGroup("相机软件怎么设置") {
+                        Text("在 Imaging Edge、EOS Utility、NX Tether 或 Capture One 里，把照片的保存位置改成上面选的文件夹，再点“开始”。")
+                            .statusText()
+                    }.padding(.top, 6)
+                }
+                .toggleStyle(AtelierToggle(.checkbox)).padding(.horizontal, 20).padding(.bottom, 20)
+            }
+        } actions: {
+            if model.tetheredState.isWatching {
+                Button("立即检查") { model.triggerTetheredScan() }.buttonStyle(FlatButtonStyle(isQuiet: true))
+            }
+            Spacer()
+            Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            if model.tetheredState.isWatching {
+                Button("停止") { model.stopTetheredWatch() }
+            } else {
+                Button("开始") { model.startTetheredWatch() }
+                    .buttonStyle(FlatButtonStyle(isProminent: true)).keyboardShortcut(.defaultAction)
+                    .disabled(model.tetheredConfig.folderURL == nil)
+            }
+        }
+    }
+
+    private var shortStatus: String {
+        switch model.tetheredState {
+        case .watching: return "正在等新照片"
+        case .paused: return "已暂停"
+        case .error: return "出了问题"
+        case .idle: return "未开始"
         }
     }
 }

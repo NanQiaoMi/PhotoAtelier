@@ -476,6 +476,49 @@ struct CountRow: View {
     }
 }
 
+/// A sheet: what it is for at the top, its content, and what to do with it at the bottom.
+struct SheetFrame<Tools: View, Content: View, Actions: View>: View {
+    let title: String
+    let size: CGSize
+    @ViewBuilder let tools: Tools
+    @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(title).font(.atelier(.title, weight: .semibold))
+                Spacer()
+                tools
+            }.padding(.horizontal, 20).frame(height: 52)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 8) { actions }
+                .padding(.horizontal, 20).frame(height: 54).background(AtelierPalette.chrome)
+        }
+        .frame(width: size.width, height: size.height)
+        .background(AtelierPalette.panel).foregroundColor(AtelierPalette.ink)
+        // A sheet is a window of its own and does not take these over.
+        .tint(AtelierPalette.accent).buttonStyle(FlatButtonStyle()).disclosureGroupStyle(FlatDisclosureStyle())
+        .controlSize(.small).preferredColorScheme(.dark)
+    }
+}
+
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.atelierIcon(.small)).foregroundColor(AtelierPalette.muted)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(.atelier(.label))
+            if !text.isEmpty { IconButton("xmark", "清除", isOn: false, size: .small) { text = "" } }
+        }
+        .padding(.leading, 9).padding(.trailing, 3).frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.well))
+        .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).strokeBorder(AtelierPalette.line))
+    }
+}
+
 // MARK: - Modifiers for shared panels
 
 extension View {
