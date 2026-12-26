@@ -31,30 +31,44 @@ public enum NoseReshapeEngine {
     kernel vec4 nose3DContourKernel(
         sampler src,
         sampler guide,
-        vec4 params // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 params,        // x: highlightStrength, y: shadowStrength, zw: reserved
+        vec4 highlightTone, // rgb: the photo's own lit-skin colour
+        vec4 shadowTone     // rgb: the photo's shadow/lit per-channel ratio
     ) {
         vec4 c = sample(src, samplerCoord(src));
         vec4 g = sample(guide, samplerCoord(guide));
         vec3 col = c.rgb;
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
         float hl = g.r * params.x;
         float sh = g.g * params.y;
 
-        // Specular highlight: subtle natural pearlescent bridge boost
+        // R9 (2026-11-30): the bridge highlight no longer adds white paint.
+        // It lifts toward the photo's own lit-skin hue, limited by how much
+        // headroom the pixel has, so a bright bridge cannot clip.
         if (hl > 0.001) {
-            col += vec3(hl * 0.18);
+            float hlLum = max(0.05, dot(highlightTone.rgb, LUMA));
+            vec3 hlHue = highlightTone.rgb / hlLum;
+            float lum = dot(col, LUMA);
+            float headroom = clamp(1.0 - lum, 0.0, 1.0);
+            col += hlHue * (hl * 0.18) * (0.35 + 0.65 * headroom);
         }
-        // Micro-shadow: subtle deepening of nasal sidewalls and columellar triangle
+        // The sidewall shadow burns through the photo's own shadow-skin ratio
+        // instead of a fixed neutral multiplier, keeping the cast consistent.
         if (sh > 0.001) {
-            col *= (1.0 - sh * 0.15);
+            vec3 shHue = mix(vec3(1.0), shadowTone.rgb, 0.85);
+            col *= (1.0 - sh * 0.15) * shHue;
         }
 
         // R3 (2026-11-14): pixels outside this module's guides pass through
         // unchanged. The engine works in extended-linear-sRGB, where highlights
         // above 1.0 are legitimate; the unconditional clamp used to clip every
         // highlight in the photograph whenever the slider was non-zero.
+        //
+        // R9 (2026-11-30): the guided path only guards the lower bound now, so
+        // a legal HDR highlight under the guide keeps its headroom.
         if (hl <= 0.001 && sh <= 0.001) { return c; }
-        return vec4(clamp(col, 0.0, 1.0), c.a);
+        return vec4(max(col, vec3(0.0)), c.a);
     }
     """
 
@@ -94,13 +108,17 @@ public enum NoseReshapeEngine {
 
         // 2. 3D Bridge Highlight & Sidewall Micro-Shading
         if settings.nose3DContour > 0.001, let kernel = nose3DContourKernel {
-            let guide = makeNose3DGuideMask(faces: usableFaces, extent: image.extent)
+            let lighting = FacialLightResponse.primarySample(for: usableFaces, in: working)
+            let guide = makeNose3DGuideMask(faces: usableFaces, extent: image.extent,
+                                           lightX: lighting.lightX)
             let params = CIVector(x: CGFloat(settings.nose3DContour),
                                   y: CGFloat(settings.nose3DContour * 0.85),
                                   z: 0, w: 0)
             if let shaded = kernel.apply(extent: image.extent,
                                          roiCallback: { _, rect in rect },
-                                         arguments: [working, guide, params]) {
+                                         arguments: [working, guide, params,
+                                                     lighting.highlightToneVector,
+                                                     lighting.shadowToneVector]) {
                 working = shaded.cropped(to: image.extent)
             }
         }
@@ -154,13 +172,17 @@ public enum NoseReshapeEngine {
 
         // 3D Bridge Highlight & Sidewall Micro-Shading
         if settings.nose3DContour > 0.001, let kernel = nose3DContourKernel {
-            let guide = makeNose3DGuideMask(faces: [face], extent: image.extent)
+            let lighting = FacialLightResponse.sample(for: face, in: working)
+            let guide = makeNose3DGuideMask(faces: [face], extent: image.extent,
+                                           lightX: lighting.lightX)
             let params = CIVector(x: CGFloat(settings.nose3DContour),
                                   y: CGFloat(settings.nose3DContour * 0.85),
                                   z: 0, w: 0)
             if let shaded = kernel.apply(extent: image.extent,
                                          roiCallback: { _, rect in rect },
-                                         arguments: [working, guide, params]) {
+                                         arguments: [working, guide, params,
+                                                     lighting.highlightToneVector,
+                                                     lighting.shadowToneVector]) {
                 working = shaded.cropped(to: image.extent)
             }
         }
@@ -367,9 +389,14 @@ public enum NoseReshapeEngine {
     // MARK: - 3D Contour Guide Mask
 
     /// Renders specular dorsal highlight (Red channel) and lateral sidewall micro-shading (Green channel).
+    ///
+    /// `lightX` (-1 left .. +1 right) attenuates the sidewall shadow on the
+    /// side the light actually comes from, so a side-lit nose keeps its shadow
+    /// on the shaded side instead of painting both sides equally.
     public static func makeNose3DGuideMask(
         faces: [FaceLandmarkSet],
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double = 0
     ) -> CIImage {
         let width = Int(max(1, extent.width))
         let height = Int(max(1, extent.height))
@@ -386,7 +413,7 @@ public enum NoseReshapeEngine {
 
         for face in faces {
             guard let geometry = NoseGeometry(face: face, imageSize: extent.size) else { continue }
-            renderSingleFaceNose3DGuide(geometry: geometry, in: ctx, extent: extent)
+            renderSingleFaceNose3DGuide(geometry: geometry, in: ctx, extent: extent, lightX: lightX)
         }
 
         guard let cgImg = ctx.makeImage() else { return makeTransparentImage(extent: extent) }
@@ -398,7 +425,8 @@ public enum NoseReshapeEngine {
     private static func renderSingleFaceNose3DGuide(
         geometry: NoseGeometry,
         in ctx: CGContext,
-        extent: CGRect
+        extent: CGRect,
+        lightX: Double
     ) {
         let nw = geometry.alarWidth * extent.width
         let nh = geometry.noseHeight * extent.height
@@ -430,17 +458,24 @@ public enum NoseReshapeEngine {
 
         // 2. Sidewall Micro-Shading (Green channel)
         ctx.saveGState()
-        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: 0.85)
         ctx.setLineWidth(max(2.0, nw * 0.22))
         ctx.setLineCap(.round)
 
+        let halfNoseWidth = max(1, nw * 0.5)
+        let leftShadowAlpha = 0.85 * shadowSideWeight(
+            x: leftAlarPt.x, centerX: tipPt.x, halfWidth: halfNoseWidth, lightX: lightX)
+        let rightShadowAlpha = 0.85 * shadowSideWeight(
+            x: rightAlarPt.x, centerX: tipPt.x, halfWidth: halfNoseWidth, lightX: lightX)
+
         // Left sidewall shadow line
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: leftShadowAlpha)
         ctx.beginPath()
         ctx.move(to: CGPoint(x: radixPt.x - nw * 0.22, y: radixPt.y - nh * 0.12))
         ctx.addLine(to: CGPoint(x: leftAlarPt.x + nw * 0.10, y: leftAlarPt.y + nh * 0.10))
         ctx.strokePath()
 
         // Right sidewall shadow line
+        ctx.setStrokeColor(red: 0, green: 1.0, blue: 0, alpha: rightShadowAlpha)
         ctx.beginPath()
         ctx.move(to: CGPoint(x: radixPt.x + nw * 0.22, y: radixPt.y - nh * 0.12))
         ctx.addLine(to: CGPoint(x: rightAlarPt.x - nw * 0.10, y: rightAlarPt.y + nh * 0.10))
@@ -456,6 +491,24 @@ public enum NoseReshapeEngine {
                                   width: columellaRadiusX * 2,
                                   height: columellaRadiusY * 2))
         ctx.restoreGState()
+    }
+
+    /// Remaining shadow strength at `x` (1 = full shadow, 0.45 on the lit side).
+    ///
+    /// `halfWidth` is the nose's own half-width so the response stays
+    /// proportional to the feature instead of the whole face.
+    private static func shadowSideWeight(
+        x: CGFloat,
+        centerX: CGFloat,
+        halfWidth: CGFloat,
+        lightX: Double
+    ) -> CGFloat {
+        guard abs(lightX) > 0.12, halfWidth > 1 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * CGFloat(lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = min(1.0, abs(lightX) / 0.6)
+        return 1.0 - 0.55 * litPosition * CGFloat(strength)
     }
 
     private static func makeTransparentImage(extent: CGRect) -> CIImage {
