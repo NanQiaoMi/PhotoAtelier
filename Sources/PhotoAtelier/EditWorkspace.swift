@@ -12,7 +12,6 @@ struct EditWorkspace: View {
         HStack(spacing: 0) {
             if interface.showsSidebar {
                 PhotoList(model: model, library: model.library).frame(width: 208)
-                Rectangle().fill(AtelierPalette.line).frame(width: 1)
             }
             VStack(spacing: 0) {
                 EditToolbar(model: model, interface: interface, library: model.library, previewing: model.previewing)
@@ -25,19 +24,18 @@ struct EditWorkspace: View {
                     Filmstrip(model: model, library: model.library)
                 }
             }.frame(minWidth: 0, maxWidth: .infinity).clipped()
-            Rectangle().fill(AtelierPalette.line).frame(width: 1)
             tools
-            Rectangle().fill(AtelierPalette.line).frame(width: 1)
             VStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    DraggableHistogram(model: model).frame(height: 72)
+                VStack(spacing: 10) {
+                    DraggableHistogram(model: model).frame(height: 76)
                     HStack {
                         Text(interface.tool.title).font(.atelier(.title, weight: .semibold))
                         Spacer()
                         Button("全部重置") { model.resetAdjustments() }.disabled(delivery.batchRunning)
+                            .buttonStyle(FlatButtonStyle(isQuiet: true)).padding(.trailing, -8)
                             .help("清除这张照片的全部调整，可以撤销")
                     }
-                }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
                 ScrollView {
                     panel.padding(.horizontal, 16).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -51,22 +49,10 @@ struct EditWorkspace: View {
     private var tools: some View {
         VStack(spacing: 2) {
             ForEach(EditTool.allCases) { tool in
-                let isSelected = interface.tool == tool
-                Button { interface.tool = tool } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: tool.icon).font(.atelierIcon(.large, weight: .light)).frame(height: 20)
-                        Text(tool.title).font(.atelier(.caption))
-                    }
-                    .foregroundColor(isSelected ? AtelierPalette.ink : AtelierPalette.muted)
-                    .frame(width: 58, height: 54)
-                    .background(RoundedRectangle(cornerRadius: AtelierRadius.large).fill(isSelected ? AtelierPalette.raised : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel(tool.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                ToolButton(tool: tool, isSelected: interface.tool == tool) { interface.tool = tool }
             }
             Spacer()
-        }.padding(.top, 10).frame(width: 68).background(AtelierPalette.panel)
+        }.padding(.top, 10).frame(width: 68).background(AtelierPalette.chrome)
     }
 
     @ViewBuilder private var panel: some View {
@@ -78,6 +64,29 @@ struct EditWorkspace: View {
         case .scene: PortraitRetouchPanel(model: model, scope: .scene)
         case .repair: PortraitRetouchPanel(model: model, scope: .repair)
         }
+    }
+}
+
+private struct ToolButton: View {
+    let tool: EditTool
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: tool.icon).font(.atelierIcon(.large)).frame(height: 20)
+                Text(tool.title).font(.atelier(.caption, weight: isSelected ? .medium : .regular))
+            }
+            .foregroundColor(isSelected ? AtelierPalette.ink : hovering ? AtelierPalette.inkSoft : AtelierPalette.muted)
+            .frame(width: 58, height: 54)
+            .background(RoundedRectangle(cornerRadius: AtelierRadius.large)
+                .fill(isSelected ? AtelierPalette.fillStrong : hovering ? AtelierPalette.fill : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }.accessibilityLabel(tool.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

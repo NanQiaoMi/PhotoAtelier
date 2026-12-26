@@ -92,11 +92,11 @@ private struct ProposalRow: View {
 
     @ViewBuilder private var content: some View {
         if let proposals = model.analysis?.proposals {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
                 ForEach(proposals) { proposal in
                     let isSelected = model.automaticRecipe?.styleID == proposal.id
                     Button { model.applyProposal(proposal.id) } label: {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: AtelierRadius.small).fill(AtelierPalette.well)
                                 .aspectRatio(1.5, contentMode: .fit)
                                 .overlay {
@@ -107,8 +107,7 @@ private struct ProposalRow: View {
                                     }
                                 }
                                 .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
-                                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.small)
-                                    .strokeBorder(isSelected ? AtelierPalette.accent : .clear, lineWidth: 2))
+                                .selectionRing(isSelected ? AtelierPalette.selection : nil)
                             Text(proposal.title).font(.atelier(.caption)).lineLimit(1)
                                 .foregroundColor(isSelected ? AtelierPalette.ink : AtelierPalette.muted)
                         }
@@ -209,16 +208,17 @@ struct StyleStrip: View {
                 SegmentBar(options: groups, selection: $group).fixedSize()
                 Spacer()
                 if previews.busy { ProgressView().controlSize(.mini) }
-                Button("对比全部") { model.showStyleBrowser = true }
+                Button("对比全部") { model.showStyleBrowser = true }.buttonStyle(FlatButtonStyle(isQuiet: true))
             }.padding(.horizontal, 14)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 8) { ForEach(options) { card($0).id($0.id) } }.padding(.horizontal, 14)
+                    LazyHStack(spacing: 13) { ForEach(options) { card($0).id($0.id) } }
+                        .padding(.horizontal, 18).padding(.vertical, 4)
                 }
                 .onAppear { proxy.scrollTo(model.selectedLUT, anchor: .center) }
             }
         }
-        .padding(.vertical, 10).frame(height: 134).background(AtelierPalette.panel)
+        .padding(.vertical, 8).frame(height: 150).background(AtelierPalette.chrome)
         .onAppear { model.setStyleShelfVisible(true); model.requestStylePreviewsIfNeeded() }
         .onDisappear { model.setStyleShelfVisible(false) }
         .onChange(of: model.styleReference) { _ in model.requestStylePreviewsIfNeeded() }
@@ -227,15 +227,14 @@ struct StyleStrip: View {
     private func card(_ option: LUTOption) -> some View {
         let isSelected = model.selectedLUT == option.id
         return Button { model.selectLUT(option.id) } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: AtelierRadius.small).fill(AtelierPalette.well)
                     .frame(width: 96, height: 62)
                     .overlay {
                         if let image = previews.images[option.id] { Image(nsImage: image).resizable().scaledToFill() }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
-                    .overlay(RoundedRectangle(cornerRadius: AtelierRadius.small)
-                        .strokeBorder(isSelected ? AtelierPalette.accent : .clear, lineWidth: 2))
+                    .selectionRing(isSelected ? AtelierPalette.selection : nil)
                 Text(option.name).font(.atelier(.caption)).lineLimit(1).frame(width: 96)
                     .foregroundColor(isSelected ? AtelierPalette.ink : AtelierPalette.muted)
             }.contentShape(Rectangle())
@@ -259,10 +258,10 @@ struct DraggableHistogram: View {
                 HStack(spacing: 0) {
                     ForEach(0..<3, id: \.self) { index in
                         ZStack(alignment: .top) {
-                            Color.white.opacity(active == index ? 0.07 : 0.001)
+                            Color.white.opacity(active == index ? 0.06 : 0.001)
                             if active == index {
                                 Text("\(Self.names[index]) \(String(format: "%+.2f", value(index).wrappedValue))")
-                                    .font(.atelier(.caption)).monospacedDigit().padding(.top, 5)
+                                    .font(.atelier(.caption, weight: .medium)).monospacedDigit().padding(.top, 5)
                             }
                         }
                         .contentShape(Rectangle())

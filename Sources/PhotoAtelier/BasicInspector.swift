@@ -97,15 +97,15 @@ struct BasicInspector: View {
                 HStack {
                     Text(lensProfileName).font(.atelier(.label)).lineLimit(2)
                     Spacer(minLength: 3); Image(systemName: "magnifyingglass").font(.atelier(.label))
-                }.padding(9).background(AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
+                }.padding(9).background(AtelierTheme.isWorkspace ? AtelierPalette.fillButton : AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             }.buttonStyle(.plain)
             HStack {
                 Text("焦距 mm").font(.atelier(.caption))
                 TextField("自动", value: $model.adjustments.lensFocalLength, format: .number)
-                    .textFieldStyle(.roundedBorder).font(.atelier(.label))
+                    .panelField().font(.atelier(.label))
                 Text("裁切系数").font(.atelier(.caption))
                 TextField("自动", value: $model.adjustments.lensCropFactor, format: .number)
-                    .textFieldStyle(.roundedBorder).font(.atelier(.label))
+                    .panelField().font(.atelier(.label))
             }.classicPadding(.top, 9)
             Text("0 表示读取拍摄信息。JPEG 可能已被机内校正，确认后再启用；无可靠配置会跳过。")
                 .hintText(4).padding(.vertical, 11)

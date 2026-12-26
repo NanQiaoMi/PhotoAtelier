@@ -37,12 +37,12 @@ struct ExportInspector: View {
             PanelSection("筛选", startsOpen: true) { selectionOptionsSection }
             PanelSection("文件名") {
                 HStack {
-                    Text("后缀").frame(width: 48, alignment: .leading)
-                    TextField("_graded", text: $model.exportSettings.suffix)
+                    Text("后缀").panelFieldLabel()
+                    TextField("_graded", text: $model.exportSettings.suffix).panelField()
                 }
                 HStack {
-                    Text("模板").frame(width: 48, alignment: .leading)
-                    TextField("留空 = 原名 + 后缀", text: fileNameTemplate)
+                    Text("模板").panelFieldLabel()
+                    TextField("留空 = 原名 + 后缀", text: fileNameTemplate).panelField()
                 }.help("可用 {name} 原名、{suffix} 后缀、{index} 序号")
             }
             PanelSection("水印", isModified: model.exportSettings.watermark != nil) { watermarkSection }
@@ -50,12 +50,8 @@ struct ExportInspector: View {
             PanelSection("更多") {
                 Toggle("移除位置与相机信息", isOn: $model.exportSettings.stripMetadata)
                     .toggleStyle(AtelierToggle(.checkbox))
-                HStack {
-                    Text("同时处理").font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft)
-                    Spacer()
-                    Stepper("\(model.batchConcurrency) 张", value: $model.batchConcurrency, in: 1...8)
-                        .font(.atelier(.label)).disabled(model.batchRunning)
-                }.help("越多越快，也更占内存")
+                CountRow(title: "同时处理", value: $model.batchConcurrency, range: 1...8, unit: " 张")
+                    .disabled(model.batchRunning).help("越多越快，也更占内存")
             }
             if model.lastManifest != nil || model.lastDeliveryPage != nil {
                 HStack(spacing: 6) {
@@ -68,7 +64,12 @@ struct ExportInspector: View {
                 }.padding(.top, 14)
             }
         }
-        .font(.atelier(.label)).textFieldStyle(.roundedBorder)
+        .font(.atelier(.label))
+    }
+
+    private var columnCount: Binding<Int> {
+        Binding(get: { model.exportSettings.deliveryPage?.columnCount ?? 1 },
+                set: { model.exportSettings.deliveryPage?.columnCount = min(8, max(1, $0)) })
     }
 
     private var resizeMode: Binding<ExportResizeMode> {
@@ -88,11 +89,11 @@ struct ExportInspector: View {
     @ViewBuilder private var resizeDetail: some View {
         if let resize = model.exportSettings.resize, resize.mode == .longEdge {
             HStack {
-                Text("长边像素").font(.atelier(.body))
+                Text("长边像素").panelFieldLabel()
                 TextField("4096", value: Binding(
                     get: { resize.longEdge },
                     set: { model.exportSettings.resize?.longEdge = min(32_768, max(16, $0)) }),
-                    format: .number).textFieldStyle(.roundedBorder).font(.atelier(.body))
+                    format: .number).panelField().font(.atelier(.body))
             }
         } else if let resize = model.exportSettings.resize, resize.mode == .percent {
             AdjustmentSlider(title: "尺寸百分比", value: Binding(
@@ -137,12 +138,12 @@ struct ExportInspector: View {
             Group {
             HStack {
                 Text("文件名后缀").font(.atelier(.body))
-                TextField("_graded", text: $model.exportSettings.suffix).textFieldStyle(.roundedBorder).font(.atelier(.body))
+                TextField("_graded", text: $model.exportSettings.suffix).panelField().font(.atelier(.body))
             }
             HStack {
                 Text("文件名模板").font(.atelier(.body))
                 TextField("留空＝原名+后缀", text: fileNameTemplate)
-                    .textFieldStyle(.roundedBorder).font(.atelier(.body))
+                    .panelField().font(.atelier(.body))
             }
             Text("模板占位符：{name} 原名、{suffix} 后缀、{index} 序号；缩放/模板/HEIC 需要配方 v10；水印需要配方 v11；客户交付页需要配方 v12。")
                 .hintText(4)
@@ -193,30 +194,31 @@ struct ExportInspector: View {
                         set: { model.exportSettings.deliveryPage?.theme = $0 }),
                         options: DeliveryTheme.allCases.map { ($0, $0.title) }).font(.atelier(.body))
                     HStack {
-                        Text("标题").font(.atelier(.body))
+                        Text("标题").panelFieldLabel()
                         TextField("客户交付", text: Binding(
                             get: { delivery.title },
                             set: { model.exportSettings.deliveryPage?.title = $0 }))
-                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
+                            .panelField().font(.atelier(.body))
                     }
                     HStack {
-                        Text("副标题").font(.atelier(.body))
+                        Text("副标题").panelFieldLabel()
                         TextField("可选（如：2026 春季写真）", text: Binding(
                             get: { delivery.subtitle ?? "" },
                             set: { model.exportSettings.deliveryPage?.subtitle = $0.isEmpty ? nil : $0 }))
-                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
+                            .panelField().font(.atelier(.body))
                     }
                     HStack {
-                        Text("摄影师/机构").font(.atelier(.body))
+                        Text("摄影师/机构").panelFieldLabel()
                         TextField("可选署名（如：Studio Atelier）", text: Binding(
                             get: { delivery.photographer ?? "" },
                             set: { model.exportSettings.deliveryPage?.photographer = $0.isEmpty ? nil : $0 }))
-                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
+                            .panelField().font(.atelier(.body))
                     }
-                    Stepper("缩略图列数：\(delivery.columnCount)", value: Binding(
-                        get: { delivery.columnCount },
-                        set: { model.exportSettings.deliveryPage?.columnCount = min(8, max(1, $0)) }),
-                        in: 1...8).font(.atelier(.body))
+                    if AtelierTheme.isWorkspace {
+                        CountRow(title: "每行照片数", value: columnCount, range: 1...8)
+                    } else {
+                        Stepper("缩略图列数：\(delivery.columnCount)", value: columnCount, in: 1...8).font(.atelier(.body))
+                    }
                     PanelPicker("缩略图长边", selection: Binding(
                         get: { delivery.thumbnailMaxDimension },
                         set: { value in
@@ -358,11 +360,11 @@ struct ExportInspector: View {
                         options: [(WatermarkSettings.Kind.text, "文字"), (WatermarkSettings.Kind.image, "图片")]).font(.atelier(.body))
                 if watermark.kind == .text {
                     HStack {
-                        Text("水印文字").font(.atelier(.body))
+                        Text("水印文字").panelFieldLabel()
                         TextField("光屿 PHOTO", text: Binding(
                             get: { watermark.text },
                             set: { model.exportSettings.watermark?.text = $0 }))
-                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
+                            .panelField().font(.atelier(.body))
                     }
                 } else {
                     HStack(spacing: 8) {

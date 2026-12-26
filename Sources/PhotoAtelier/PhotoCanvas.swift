@@ -46,6 +46,15 @@ struct PhotoCanvas: View {
                         ProgressView().controlSize(.small)
                         Text("正在生成色彩管理预览…").font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
                     }
+                } else if AtelierTheme.isWorkspace {
+                    if model.photos.isEmpty {
+                        EmptyMessage(showsName: true, title: "打开照片，开始修图",
+                                     detail: "选择一个文件夹，或把照片拖到这里。原片不会被改动。", action: "打开照片…") {
+                            model.chooseInput()
+                        }
+                    } else {
+                        EmptyMessage(title: "选一张照片", detail: "从下方照片条或左侧列表中选择。")
+                    }
                 } else {
                     emptyState
                 }
@@ -189,7 +198,7 @@ struct PhotoCanvas: View {
                     .padding(14)
                 }
                 .frame(width: size.width, height: size.height)
-                .background(.black)
+                .background(AtelierTheme.isWorkspace ? Color.clear : Color.black)
                 .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
                 .contentShape(Rectangle())
             )
@@ -238,7 +247,7 @@ struct PhotoCanvas: View {
                 if model.maskEditMode { geometryHandles(size) }
             }
             .frame(width: size.width, height: size.height)
-            .background(.black)
+            .background(AtelierTheme.isWorkspace ? Color.clear : Color.black)
             .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)
@@ -701,7 +710,9 @@ struct PhotoCanvas: View {
     private func fit(_ image: CGSize, in area: CGSize) -> CGSize {
         guard image.width > 0, image.height > 0 else { return area }
         let scale = min(area.width / image.width, area.height / image.height)
-        return CGSize(width: image.width * scale, height: image.height * scale)
+        let size = CGSize(width: image.width * scale, height: image.height * scale)
+        // Whole points keep the edges of the photo crisp.
+        return AtelierTheme.isWorkspace ? CGSize(width: size.width.rounded(), height: size.height.rounded()) : size
     }
 
     private func normalized(_ point: CGPoint, size: CGSize) -> MaskPoint {

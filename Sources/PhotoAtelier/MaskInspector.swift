@@ -30,9 +30,10 @@ struct MaskInspector: View {
                         ForEach(LocalMaskPreset.allCases, id: \.self) { preset in
                             Button(preset.title) { model.addMaskPreset(preset) }
                         }
-                    }.menuStyle(.borderlessButton).tint(AtelierPalette.inkSoft).fixedSize()
+                    }.menuStyle(.borderlessButton).tint(AtelierPalette.inkSoft).fixedSize().padding(.leading, -4)
                     Spacer()
-                    Button("人像精修") { model.addPortraitRefinement() }.disabled(!model.canAddPortraitRefinement)
+                    Button("人像精修") { model.addPortraitRefinement() }.buttonStyle(FlatButtonStyle(isQuiet: true))
+                        .padding(.trailing, -8).disabled(!model.canAddPortraitRefinement)
                         .help("按检测到的面部皮肤建立选区，并设好轻度精修参数")
                 }.padding(.top, 2)
                 if model.drawingMask { drawingBar }
@@ -43,8 +44,7 @@ struct MaskInspector: View {
                 PanelSection("选区 \(model.adjustments.masks.count)/16", startsOpen: true) {
                     maskList
                     if let mask = model.selectedLocalMask {
-                        TextField("名称", text: maskName(mask)).textFieldStyle(.roundedBorder).controlSize(.regular)
-                            .font(.atelier(.label))
+                        TextField("名称", text: maskName(mask)).panelField().padding(.vertical, 4)
                         Toggle("启用", isOn: binding(mask, \.enabled)).toggleStyle(AtelierToggle(.switch))
                     }
                     Toggle("显示覆盖范围", isOn: $model.showMaskCoverage).toggleStyle(AtelierToggle(.checkbox))
@@ -92,15 +92,7 @@ struct MaskInspector: View {
     }
 
     private func newMask(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.atelierIcon(.large, weight: .light)).frame(height: 18)
-                Text(title).font(.atelier(.caption))
-            }
-            .foregroundColor(AtelierPalette.inkSoft).frame(maxWidth: .infinity, minHeight: 52)
-            .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.fill))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(cannotAdd).opacity(cannotAdd ? 0.4 : 1)
+        TileButton(title: title, icon: icon, action: action).disabled(cannotAdd).opacity(cannotAdd ? 0.4 : 1)
     }
 
     private func draw(_ kind: MaskKind) {
@@ -336,7 +328,7 @@ struct MaskInspector: View {
                         Spacer()
                         if model.selectedMask == mask.id { Image(systemName: "checkmark").foregroundColor(AtelierPalette.accent) }
                     }.font(.atelier(.label)).padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(model.selectedMask == mask.id ? AtelierPalette.raised : .clear).cornerRadius(AtelierRadius.medium)
+                        .background(model.selectedMask == mask.id ? (AtelierTheme.isWorkspace ? AtelierPalette.fillButton : AtelierPalette.raised) : .clear).cornerRadius(AtelierRadius.medium)
                 }.buttonStyle(.plain)
             }
         }

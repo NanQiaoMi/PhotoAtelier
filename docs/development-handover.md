@@ -230,7 +230,7 @@ Sources/PhotoAtelier/       # SwiftUI app
   WorkspaceView.swift       # 新界面框架：顶栏、照片条、照片列表、提示（ADR-021，默认关闭）
   Cull/Edit/DeliverWorkspace.swift # 新界面的选片、修图、交付工作区
   EditPanels.swift          # 新界面的光线色彩、风格面板与可拖动直方图
-  Kit.swift                 # 新界面控件：分组、滑杆、开关、下拉、分段、按钮
+  Kit.swift                 # 新界面控件：分组、滑杆、开关、下拉、分段、按钮、预设格、步进、输入框、空状态
   WorkspaceCommands.swift   # “工作区”菜单与选片单键快捷键
   ContentView.swift         # 旧界面主布局；其组成部分在 LibraryViews/BasicInspector/ExportInspector/StatusViews/PreviewToolbar
   EditorLifecycle.swift     # 两套界面共用：重新渲染、离开面板时收起画笔、弹窗

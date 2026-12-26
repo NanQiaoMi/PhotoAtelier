@@ -28,21 +28,21 @@ struct PanelSection<Content: View>: View {
         _isOpen = AppStorage(wrappedValue: startsOpen, "panel.\(title).open")
     }
 
+    @State private var hovering = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Button { isOpen.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "chevron.right")
-                            .font(.atelierIcon(.arrow, weight: .semibold)).foregroundColor(AtelierPalette.muted)
-                            .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
+            HStack(spacing: 2) {
+                // The title lines up with the rows below it; the arrow stays out of the way.
+                Button { withAnimation(AtelierTheme.motion) { isOpen.toggle() } } label: {
+                    HStack(spacing: 7) {
                         Text(title).font(.atelier(.heading, weight: .semibold)).foregroundColor(AtelierPalette.ink)
                         if isModified {
                             Circle().fill(isBypassed == true ? AtelierPalette.muted : AtelierPalette.accent)
                                 .frame(width: 5, height: 5).accessibilityLabel("已调整")
                         }
                         Spacer(minLength: 0)
-                    }.frame(height: 38).contentShape(Rectangle())
+                    }.frame(height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityValue(isOpen ? "已展开" : "已收起")
                 if isModified, let isBypassed {
@@ -50,27 +50,32 @@ struct PanelSection<Content: View>: View {
                          action: toggleBypass)
                 }
                 if isModified, let reset { icon("arrow.counterclockwise", "重置“\(title)”", action: reset) }
-            }
+                Image(systemName: "chevron.right").font(.atelierIcon(.arrow, weight: .semibold))
+                    .foregroundColor(hovering ? AtelierPalette.inkSoft : AtelierPalette.faint)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 14, height: 40, alignment: .trailing).padding(.leading, 4)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(AtelierTheme.motion) { isOpen.toggle() } }
+                    .accessibilityHidden(true)
+            }.onHover { hovering = $0 }
             if isOpen {
                 VStack(alignment: .leading, spacing: 4) { content }
-                    .opacity(isBypassed == true ? 0.4 : 1).padding(.bottom, 16)
+                    .opacity(isBypassed == true ? 0.4 : 1).padding(.bottom, 18)
+                    .transition(.opacity)
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(AtelierPalette.line).frame(height: 1) }
     }
 
     private func icon(_ name: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: name).font(.atelierIcon(.small)).foregroundColor(AtelierPalette.inkSoft)
-                .frame(width: 22, height: 22).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+        IconButton(name, help, isOn: false, size: .small, action: action)
     }
 }
 
 // MARK: - Slider
 
 /// Name, track and value in one line. Filled from the neutral value, so the direction
-/// and size of a change can be read without the number. Double-click restores it.
+/// and size of a change can be read without the number. Untouched rows recede.
+/// Double-click restores the default, Shift drags finely, a click on the value types it.
 struct LineSlider: View {
     let title: String
     @Binding var value: Double
@@ -78,8 +83,11 @@ struct LineSlider: View {
     let neutral: Double?
     let text: String
     let isModified: Bool
+    var parse: (Double) -> Double = { $0 }
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
+    @State private var typed: String?
+    @FocusState private var isTyping: Bool
 
     /// Long names carry an explanation in brackets; it moves to the tooltip.
     private var shortTitle: String {
@@ -90,14 +98,15 @@ struct LineSlider: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(shortTitle).font(.atelier(.label)).foregroundColor(isModified ? AtelierPalette.ink : AtelierPalette.inkSoft)
+            Text(shortTitle).font(.atelier(.label))
+                .foregroundColor(isModified || hovering && isEnabled ? AtelierPalette.ink : AtelierPalette.inkSoft)
                 .lineLimit(1).minimumScaleFactor(0.85).frame(width: 88, alignment: .leading)
-            track
-            Text(text).font(.atelier(.caption)).monospacedDigit().lineLimit(1)
-                .foregroundColor(isModified ? AtelierPalette.accent : AtelierPalette.muted)
-                .frame(width: 46, alignment: .trailing)
+            SliderTrack(value: $value, range: range, neutral: neutral, isModified: isModified,
+                        isActive: hovering && isEnabled)
+            number.frame(width: 48, height: 20, alignment: .trailing)
         }
         .frame(height: 26).opacity(isEnabled ? 1 : 0.4)
+        .contentShape(Rectangle()).onHover { hovering = $0 }
         .accessibilityElement().accessibilityLabel(title).accessibilityValue(text)
         .accessibilityAdjustableAction { direction in
             let step = (range.upperBound - range.lowerBound) / 40
@@ -109,25 +118,85 @@ struct LineSlider: View {
         }
     }
 
-    private var track: some View {
+    @ViewBuilder private var number: some View {
+        if typed != nil {
+            TextField("", text: Binding(get: { typed ?? "" }, set: { typed = $0 }))
+                .textFieldStyle(.plain).multilineTextAlignment(.trailing).font(.atelier(.caption)).monospacedDigit()
+                .padding(.horizontal, 4).frame(height: 20)
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.small).fill(AtelierPalette.well))
+                .focused($isTyping).onAppear { isTyping = true }
+                .onSubmit { commit() }.onExitCommand { typed = nil }
+                .onChange(of: isTyping) { focused in if !focused { commit() } }
+        } else {
+            Text(text).font(.atelier(.caption)).monospacedDigit().lineLimit(1)
+                .foregroundColor(isModified ? AtelierPalette.accent
+                                 : hovering && isEnabled ? AtelierPalette.inkSoft
+                                 : text == "0" ? AtelierPalette.faint : AtelierPalette.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing).contentShape(Rectangle())
+                .onTapGesture { if isEnabled { typed = text.filter { "0123456789.-".contains($0) } } }
+        }
+    }
+
+    private func commit() {
+        guard let entry = typed else { return }
+        typed = nil
+        if let number = Double(entry.trimmingCharacters(in: .whitespaces)), number.isFinite { set(parse(number)) }
+    }
+
+    private func set(_ new: Double) {
+        guard isEnabled else { return }
+        value = min(range.upperBound, max(range.lowerBound, new))
+    }
+}
+
+struct SliderTrack: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var neutral: Double?
+    var isModified = false
+    var isActive = false
+    @Environment(\.isEnabled) private var isEnabled
+    /// Where the pointer was last, and the value it stands for.
+    @State private var last: (x: CGFloat, value: Double)?
+
+    var body: some View {
         GeometryReader { geometry in
             let width = max(1, geometry.size.width - 12)
             let x = position(value) * width
             let origin = position(neutral ?? range.lowerBound) * width
+            let isGrabbed = last != nil
             ZStack(alignment: .leading) {
-                Capsule().fill(AtelierPalette.fillStrong).frame(height: 3).padding(.horizontal, 6)
+                Capsule().fill(AtelierPalette.fillStrong).frame(height: 2).padding(.horizontal, 6)
+                // The middle of a two-sided track, so that "back to zero" has a target.
+                if origin > 0 && origin < width {
+                    Capsule().fill(AtelierPalette.track).frame(width: 1, height: 7).offset(x: 5.5 + origin)
+                }
                 Capsule().fill(isModified ? AtelierPalette.accent : AtelierPalette.neutralValue)
-                    .frame(width: abs(x - origin), height: 3).offset(x: 6 + min(x, origin))
-                Circle().fill(hovering && isEnabled ? Color.white : AtelierPalette.knob).frame(width: 12, height: 12)
-                    .shadow(color: .black.opacity(0.4), radius: 1, y: 0.5).offset(x: x)
+                    .frame(width: abs(x - origin), height: 2).offset(x: 6 + min(x, origin))
+                Circle().fill(isGrabbed || isActive ? Color.white : isModified ? AtelierPalette.knob : AtelierPalette.knobQuiet)
+                    .frame(width: 12, height: 12).scaleEffect(isGrabbed || isActive ? 1 : isModified ? 0.84 : 0.67)
+                    .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5).offset(x: x)
             }
+            .animation(AtelierTheme.motion, value: isActive)
             .frame(maxHeight: .infinity).contentShape(Rectangle())
             // One gesture for both: a separate double-tap would hold back the drag.
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 if let neutral, NSApp.currentEvent?.clickCount == 2, abs(drag.translation.width) < 2 { return set(neutral) }
-                set(range.lowerBound + Double((drag.location.x - 6) / width) * (range.upperBound - range.lowerBound))
-            })
-            .onHover { hovering = $0 }
+                let span = range.upperBound - range.lowerBound
+                if let last {
+                    let speed = NSEvent.modifierFlags.contains(.shift) ? 0.2 : 1
+                    let new = last.value + Double((drag.location.x - last.x) / width) * span * speed
+                    self.last = (drag.location.x, new)
+                    set(new)
+                } else if abs(drag.startLocation.x - 6 - x) <= 8 {
+                    // Taking hold of the knob beside its centre must not move it.
+                    last = (drag.startLocation.x, value)
+                } else {
+                    let new = range.lowerBound + Double((drag.location.x - 6) / width) * span
+                    last = (drag.location.x, new)
+                    set(new)
+                }
+            }.onEnded { _ in last = nil })
         }
     }
 
@@ -150,7 +219,7 @@ struct AtelierToggle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         if AtelierTheme.isWorkspace {
-            Button { configuration.isOn.toggle() } label: {
+            Button { withAnimation(AtelierTheme.motion) { configuration.isOn.toggle() } } label: {
                 HStack(spacing: 10) {
                     configuration.label.font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft)
                         .multilineTextAlignment(.leading)
@@ -174,25 +243,35 @@ struct AtelierToggle: ToggleStyle {
 
 struct FlatButtonStyle: ButtonStyle {
     var isProminent = false
+    /// For actions that are rarely needed: only text until pointed at.
+    var isQuiet = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, isProminent: isProminent)
+        Face(configuration: configuration, isProminent: isProminent, isQuiet: isQuiet)
     }
 
     private struct Face: View {
         let configuration: Configuration
         let isProminent: Bool
+        let isQuiet: Bool
         @Environment(\.isEnabled) private var isEnabled
         @State private var hovering = false
+
+        private var fill: Color {
+            let isActive = hovering && isEnabled
+            if isProminent { return AtelierPalette.accent }
+            if isQuiet { return isActive ? AtelierPalette.fill : .clear }
+            return isActive ? AtelierPalette.fillStrong : AtelierPalette.fillButton
+        }
 
         var body: some View {
             configuration.label
                 .font(.atelier(.label, weight: isProminent ? .semibold : .regular)).lineLimit(1)
-                .foregroundColor(isProminent ? .black.opacity(0.85) : AtelierPalette.ink)
-                .padding(.horizontal, 11).frame(minHeight: 26)
-                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium)
-                    .fill(isProminent ? AtelierPalette.accent : AtelierPalette.raised))
-                .brightness(configuration.isPressed ? -0.06 : hovering && isEnabled ? 0.05 : 0)
+                .foregroundColor(isProminent ? .black.opacity(0.85)
+                                 : isQuiet && !hovering ? AtelierPalette.muted : AtelierPalette.ink)
+                .padding(.horizontal, isQuiet ? 8 : 11).frame(minHeight: 26)
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(fill))
+                .brightness(configuration.isPressed ? -0.06 : hovering && isEnabled && isProminent ? 0.05 : 0)
                 .opacity(isEnabled ? 1 : 0.4)
                 .onHover { hovering = $0 }
         }
@@ -202,7 +281,7 @@ struct FlatButtonStyle: ButtonStyle {
 struct FlatDisclosureStyle: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { configuration.isExpanded.toggle() } label: {
+            Button { withAnimation(AtelierTheme.motion) { configuration.isExpanded.toggle() } } label: {
                 HStack(spacing: 6) {
                     configuration.label.font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                     Image(systemName: "chevron.right").font(.atelierIcon(.arrow, weight: .semibold))
@@ -221,6 +300,7 @@ struct SegmentBar<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     var isMarked: (Value) -> Bool = { _ in false }
+    @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 2) {
@@ -235,13 +315,19 @@ struct SegmentBar<Value: Hashable>: View {
                     }
                     .foregroundColor(isSelected ? AtelierPalette.ink : AtelierPalette.muted)
                     .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 24)
-                    .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(isSelected ? AtelierPalette.raised : .clear))
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.fillStrong)
+                                .matchedGeometryEffect(id: "pill", in: pill)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(2).background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.well))
+        .animation(AtelierTheme.motion, value: selection)
+        .padding(2).background(RoundedRectangle(cornerRadius: AtelierRadius.large).fill(AtelierPalette.well))
     }
 }
 
@@ -298,12 +384,140 @@ struct PanelPicker<Value: Hashable>: View {
     }
 }
 
+/// One destination in a list at the side.
+struct NavigationRow<Label: View>: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let label: Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            label.font(.atelier(.body, weight: isSelected ? .medium : .regular))
+                .foregroundColor(isSelected || hovering ? AtelierPalette.ink : AtelierPalette.inkSoft)
+                .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium)
+                    .fill(isSelected ? AtelierPalette.fillStrong : hovering ? AtelierPalette.fill : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }.accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// An empty place that says what to do next.
+struct EmptyMessage: View {
+    var showsName = false
+    let title: String
+    let detail: String
+    var action: String?
+    var perform: () -> Void = {}
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if showsName {
+                Text("光屿").font(.atelier(.icon, weight: .medium, design: .serif)).tracking(6)
+                    .foregroundColor(AtelierPalette.faint).padding(.bottom, 22).accessibilityHidden(true)
+            }
+            Text(title).font(.atelier(.title, weight: .semibold)).foregroundColor(AtelierPalette.ink)
+            Text(detail).font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
+            if let action {
+                Button(action, action: perform).buttonStyle(FlatButtonStyle(isProminent: true)).padding(.top, 12)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A preset or starting point, set out in a grid.
+struct TileButton: View {
+    let title: String
+    var icon: String?
+    var isSelected = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.atelierIcon(.large)).frame(height: 18) }
+                Text(title).font(.atelier(icon == nil ? .label : .caption)).lineLimit(1).minimumScaleFactor(0.85)
+            }
+                .foregroundColor(isSelected || hovering ? AtelierPalette.ink : AtelierPalette.inkSoft)
+                .frame(maxWidth: .infinity, minHeight: icon == nil ? 30 : 52)
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium)
+                    .fill(isSelected || hovering ? AtelierPalette.fillStrong : AtelierPalette.fill))
+                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium)
+                    .strokeBorder(isSelected ? AtelierPalette.selectionSoft : .clear, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }.accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A small whole number.
+struct CountRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    var unit = ""
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text(title).font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft)
+            Spacer(minLength: 0)
+            IconButton("minus", "减少", isOn: false, size: .small) { value -= 1 }.disabled(value <= range.lowerBound)
+            Text("\(value)\(unit)").font(.atelier(.label)).monospacedDigit().frame(minWidth: 30)
+            IconButton("plus", "增加", isOn: false, size: .small) { value += 1 }.disabled(value >= range.upperBound)
+        }
+        .frame(minHeight: 26).padding(.trailing, -5)
+        .accessibilityElement().accessibilityLabel(title).accessibilityValue("\(value)\(unit)")
+        .accessibilityAdjustableAction { direction in
+            value = min(range.upperBound, max(range.lowerBound, value + (direction == .increment ? 1 : -1)))
+        }
+    }
+}
+
 // MARK: - Modifiers for shared panels
 
 extension View {
+    /// A ring with a gap, so that the selection never covers the picture.
+    func selectionRing(_ color: Color?) -> some View {
+        overlay(RoundedRectangle(cornerRadius: AtelierRadius.large).strokeBorder(color ?? .clear, lineWidth: 1.5).padding(-4))
+    }
+
     /// Spacing of the previous interface; the new one spaces rows evenly itself.
     func classicPadding(_ edges: Edge.Set, _ length: CGFloat) -> some View {
         padding(edges, AtelierTheme.isWorkspace ? 0 : length)
+    }
+
+    @ViewBuilder func panelField() -> some View {
+        if AtelierTheme.isWorkspace {
+            textFieldStyle(.plain).font(.atelier(.label)).padding(.horizontal, 8).frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.well))
+                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).strokeBorder(AtelierPalette.line))
+        } else {
+            textFieldStyle(.roundedBorder)
+        }
+    }
+
+    /// In front of a text field, as wide as the names of the sliders.
+    @ViewBuilder func panelFieldLabel() -> some View {
+        if AtelierTheme.isWorkspace {
+            font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft).frame(width: 88, alignment: .leading)
+        } else {
+            font(.atelier(.body))
+        }
+    }
+
+    /// The system's colour well without its heavy frame.
+    @ViewBuilder func panelColorWell() -> some View {
+        if AtelierTheme.isWorkspace {
+            scaleEffect(1.8).frame(width: 30, height: 16)
+                .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
+                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.small).strokeBorder(AtelierPalette.track))
+                .frame(minHeight: 26)
+        } else {
+            self
+        }
     }
 
     @ViewBuilder func panelButtonStyle(prominent: Bool = false) -> some View {

@@ -24,7 +24,6 @@ struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             WorkspaceTopBar(model: model, interface: interface, library: model.library, delivery: model.delivery)
-            Rectangle().fill(AtelierPalette.line).frame(height: 1)
             Group {
                 switch interface.workspace {
                 case .cull: CullWorkspace(model: model, interface: interface, library: model.library)
@@ -53,6 +52,7 @@ private struct WorkspaceTopBar: View {
     @ObservedObject var interface: InterfaceStore
     @ObservedObject var library: LibraryStore
     @ObservedObject var delivery: DeliveryStore
+    @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 12) {
@@ -74,13 +74,18 @@ private struct WorkspaceTopBar: View {
                         Text(workspace.title)
                             .font(.atelier(.heading, weight: isSelected ? .semibold : .regular))
                             .foregroundColor(isSelected ? AtelierPalette.ink : AtelierPalette.muted)
-                            .frame(width: 64, height: 28)
-                            .background(RoundedRectangle(cornerRadius: AtelierRadius.large).fill(isSelected ? AtelierPalette.raised : .clear))
+                            .frame(width: 60, height: 26)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: AtelierRadius.large).fill(AtelierPalette.fillStrong)
+                                        .matchedGeometryEffect(id: "pill", in: pill)
+                                }
+                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-            }
+            }.animation(AtelierTheme.motion, value: interface.workspace)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if interface.workspace == .edit { HistoryButtons(model: model, editing: model.editing) }
@@ -100,7 +105,52 @@ private struct WorkspaceTopBar: View {
                 .accessibilityLabel("更多")
             }.frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 14).frame(height: 44).background(AtelierPalette.panel)
+        .padding(.horizontal, 14).frame(height: 40).background(AtelierPalette.chrome).background(WindowButtonAlignment())
+    }
+}
+
+/// Centres the window's own buttons in the top bar. An empty compact toolbar makes the
+/// title bar as high as the bar. It is left out in full screen, where it would cover it.
+private struct WindowButtonAlignment: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Anchor() }
+    func updateNSView(_ view: NSView, context: Context) {}
+    static func dismantleNSView(_ view: NSView, coordinator: ()) { (view as? Anchor)?.release() }
+
+    private final class Anchor: NSView {
+        private weak var owner: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window !== owner else { return }
+            release()
+            owner = window
+            if !window.styleMask.contains(.fullScreen) { Self.attach(to: window) }
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) {
+                    ($0.object as? NSWindow)?.toolbar = nil
+                },
+                center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) {
+                    if let window = $0.object as? NSWindow { Self.attach(to: window) }
+                }
+            ]
+        }
+
+        func release() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            owner?.toolbar = nil
+            owner = nil
+        }
+
+        private static func attach(to window: NSWindow) {
+            let toolbar = NSToolbar()
+            toolbar.showsBaselineSeparator = false
+            window.toolbar = toolbar
+            window.toolbarStyle = .unifiedCompact
+            window.titlebarSeparatorStyle = .none
+        }
     }
 }
 
@@ -109,19 +159,20 @@ struct IconButton: View {
     let icon: String
     let name: String
     let isOn: Bool
+    let size: AtelierIconSize
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
-    init(_ icon: String, _ name: String, isOn: Bool, action: @escaping () -> Void) {
-        self.icon = icon; self.name = name; self.isOn = isOn; self.action = action
+    init(_ icon: String, _ name: String, isOn: Bool, size: AtelierIconSize = .medium, action: @escaping () -> Void) {
+        self.icon = icon; self.name = name; self.isOn = isOn; self.size = size; self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon).font(.atelierIcon(.medium))
-                .foregroundColor(isOn ? AtelierPalette.accent : AtelierPalette.inkSoft)
-                .frame(width: 28, height: 26)
+            Image(systemName: icon).font(.atelierIcon(size))
+                .foregroundColor(isOn ? AtelierPalette.accent : hovering && isEnabled ? AtelierPalette.ink : AtelierPalette.inkSoft)
+                .frame(width: size == .small ? 22 : 28, height: size == .small ? 22 : 26)
                 .background(RoundedRectangle(cornerRadius: AtelierRadius.medium)
                     .fill(hovering && isEnabled ? AtelierPalette.fill : .clear))
                 .contentShape(Rectangle())
@@ -163,7 +214,7 @@ struct MarkControls: View {
                     let isOn = (photo?.rating ?? 0) >= star
                     Button { model.rateSelectedPhoto(photo?.rating == star ? 0 : star) } label: {
                         Image(systemName: isOn ? "star.fill" : "star").font(.atelierIcon(showsLabels ? .medium : .small))
-                            .foregroundColor(isOn ? .yellow.opacity(0.9) : AtelierPalette.muted.opacity(0.7))
+                            .foregroundColor(isOn ? .yellow.opacity(0.9) : AtelierPalette.faint)
                             .frame(width: showsLabels ? 20 : 15, height: 24).contentShape(Rectangle())
                     }.buttonStyle(.plain).help("\(star) 星（按 \(star)）").accessibilityLabel("\(star) 星")
                 }
@@ -196,7 +247,7 @@ struct MarkControls: View {
     private func mark(_ icon: String, _ name: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: isOn ? icon + ".fill" : icon).font(.atelierIcon(showsLabels ? .medium : .small))
-                .foregroundColor(isOn ? color : AtelierPalette.muted)
+                .foregroundColor(isOn ? color : AtelierPalette.faint)
                 .frame(width: showsLabels ? 26 : 20, height: 24).contentShape(Rectangle())
         }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -237,7 +288,10 @@ struct PhotoTile: View {
     let isSelected: Bool
     var note: String?
     var showsMarks = true
+    /// In the filmstrip the photo being edited stands out and the others recede.
+    var recedes = false
     let load: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: AtelierRadius.small).fill(AtelierPalette.well)
@@ -251,11 +305,9 @@ struct PhotoTile: View {
             }
             .overlay(alignment: .bottomLeading) { marks }
             .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
-            .overlay {
-                RoundedRectangle(cornerRadius: AtelierRadius.small)
-                    .strokeBorder(isPrimary ? .white : AtelierPalette.accent,
-                                  lineWidth: isPrimary || isSelected ? 2 : 0)
-            }
+            .opacity(recedes && !isPrimary && !isSelected && !hovering ? 0.55 : 1)
+            .selectionRing(isPrimary ? AtelierPalette.selection : isSelected ? AtelierPalette.selectionSoft : nil)
+            .onHover { hovering = $0 }
             .contentShape(Rectangle())
             .onAppear(perform: load)
             // The thumbnail cache is emptied when it is full.
@@ -303,22 +355,22 @@ struct Filmstrip: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 6) {
+                LazyHStack(spacing: 11) {
                     ForEach(model.visiblePhotos) { item in
                         PhotoTile(item: item, image: library.thumbnails[item.id],
                                   isPrimary: library.selectedID == item.id,
                                   isSelected: library.selectedIDs.contains(item.id),
-                                  load: { model.loadThumbnail(item) })
+                                  recedes: true, load: { model.loadThumbnail(item) })
                             .onTapGesture { model.handlePhotoClick(item) }
                             .contextMenu { PhotoMarkMenu(model: model, item: item) }
                             .id(item.id)
                     }
-                }.padding(.horizontal, 14).padding(.vertical, 8)
+                }.padding(.horizontal, 18).padding(.vertical, 12)
             }
             .onAppear { proxy.scrollTo(library.selectedID, anchor: .center) }
             .onChange(of: library.selectedID) { proxy.scrollTo($0) }
         }
-        .frame(height: 84).background(AtelierPalette.panel)
+        .frame(height: 84).background(AtelierPalette.chrome)
     }
 }
 
@@ -336,7 +388,7 @@ struct PhotoList: View {
             }
             .onAppear { proxy.scrollTo(library.selectedID, anchor: .center) }
             .onChange(of: library.selectedID) { proxy.scrollTo($0) }
-        }.background(AtelierPalette.panel)
+        }.background(AtelierPalette.chrome)
     }
 
     private func row(_ item: PhotoItem) -> some View {
@@ -371,7 +423,7 @@ struct PhotoList: View {
             }
         }
         .font(.atelier(.label)).padding(6)
-        .background(RoundedRectangle(cornerRadius: AtelierRadius.large).fill(isSelected ? AtelierPalette.raised : .clear))
+        .background(RoundedRectangle(cornerRadius: AtelierRadius.large).fill(isSelected ? AtelierPalette.fillButton : .clear))
     }
 
     private func version(_ name: String, isActive: Bool, action: @escaping () -> Void) -> some View {

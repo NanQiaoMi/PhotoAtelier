@@ -6,11 +6,11 @@ struct CullWorkspace: View {
     let model: AppModel
     @ObservedObject var interface: InterfaceStore
     @ObservedObject var library: LibraryStore
+    @State private var sizing = false
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 200)
-            Rectangle().fill(AtelierPalette.line).frame(width: 1)
             VStack(spacing: 0) {
                 toolbar
                 photos.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -22,50 +22,33 @@ struct CullWorkspace: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                heading("文件夹")
-                Text(library.inputRoot?.lastPathComponent ?? "尚未打开照片")
-                    .font(.atelier(.body)).foregroundColor(AtelierPalette.inkSoft).lineLimit(2)
-                CullFolderOptions(model: model, delivery: model.delivery)
-                if !library.importIssues.isEmpty {
-                    Button { model.reviewImportIssues() } label: {
-                        Label("\(library.importIssues.count) 个项目未导入", systemImage: "exclamationmark.triangle")
-                    }
-                    .buttonStyle(.plain).font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
-                    .help(library.importIssues.joined(separator: "\n"))
-                }
-                heading("显示").padding(.top, 22)
                 ForEach(PhotoCullFilter.allCases) { filter in
-                    let isSelected = library.cullFilter == filter
-                    Button { model.setCullFilter(filter) } label: {
+                    NavigationRow(isSelected: library.cullFilter == filter) { model.setCullFilter(filter) } label: {
                         HStack {
                             Text(filter.title)
                             Spacer()
                             Text("\(PhotoSelection.filtered(library.photos, filter: filter).count)")
                                 .foregroundColor(AtelierPalette.muted).monospacedDigit()
                         }
-                        .font(.atelier(.body)).padding(.horizontal, 10).frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: AtelierRadius.medium)
-                            .fill(isSelected ? AtelierPalette.raised : .clear))
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        }.background(AtelierPalette.panel)
+                Rectangle().fill(AtelierPalette.line).frame(height: 1).padding(.horizontal, 10).padding(.vertical, 10)
+                VStack(alignment: .leading, spacing: 4) {
+                    CullFolderOptions(model: model, delivery: model.delivery)
+                    if !library.importIssues.isEmpty {
+                        Button { model.reviewImportIssues() } label: {
+                            Label("\(library.importIssues.count) 个项目未导入", systemImage: "exclamationmark.triangle")
+                        }
+                        .buttonStyle(.plain).font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
+                        .help(library.importIssues.joined(separator: "\n"))
+                    }
+                }.padding(.horizontal, 10)
+            }.padding(.horizontal, 10).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+        }.background(AtelierPalette.chrome)
     }
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            Text("\(model.visiblePhotos.count) 张").foregroundColor(AtelierPalette.muted).monospacedDigit()
-            Spacer()
-            if library.autoCullBusy {
-                ProgressView(value: library.autoCullProgress).frame(width: 90)
-                Button("取消自动挑图") { model.cancelAutoCull() }
-            } else {
-                Button("自动挑图") { model.runAutoCull() }
-                    .disabled(library.photos.isEmpty || library.scanning || model.batchRunning)
-                    .help("按清晰度、曝光和闭眼给出星级与废片建议；原片不变")
-            }
             HStack(spacing: 2) {
                 Menu(library.sortDimension.title) {
                     Picker("排序", selection: $library.sortDimension) {
@@ -77,26 +60,40 @@ struct CullWorkspace: View {
                     library.sortAscending.toggle()
                 }
             }
+            Spacer()
+            if library.autoCullBusy {
+                ProgressView(value: library.autoCullProgress).frame(width: 90)
+                Button("取消自动挑图") { model.cancelAutoCull() }
+            } else {
+                Button("自动挑图") { model.runAutoCull() }
+                    .disabled(library.photos.isEmpty || library.scanning || model.batchRunning)
+                    .help("按清晰度、曝光和闭眼给出星级与废片建议；原片不变")
+            }
             Image(systemName: "photo").font(.atelierIcon(.arrow)).foregroundColor(AtelierPalette.muted)
-            Slider(value: $interface.tileWidth, in: 130...360).controlSize(.mini).frame(width: 90)
-                .help("缩略图大小").accessibilityLabel("缩略图大小")
+            SliderTrack(value: Binding(get: { Double(interface.tileWidth) }, set: { interface.tileWidth = $0 }),
+                        range: 130...360, isActive: sizing).frame(width: 90, height: 26).onHover { sizing = $0 }
+                .help("缩略图大小").accessibilityElement().accessibilityLabel("缩略图大小")
+                .accessibilityAdjustableAction { direction in
+                    interface.tileWidth = min(360, max(130, interface.tileWidth + (direction == .increment ? 30 : -30)))
+                }
         }
-        .font(.atelier(.label)).padding(.horizontal, 14).frame(height: 42)
+        .font(.atelier(.label)).padding(.horizontal, 18).frame(height: 42)
     }
 
     @ViewBuilder private var photos: some View {
         if library.scanning {
             ProgressView("正在读取照片…").controlSize(.small)
         } else if library.photos.isEmpty {
-            message("还没有照片", "打开一个文件夹，或把照片拖到这里。", "打开照片…") { model.chooseInput() }
+            EmptyMessage(showsName: true, title: "打开照片，开始挑选", detail: "选择一个文件夹，或把照片拖到这里。原片不会被改动。",
+                         action: "打开照片…") { model.chooseInput() }
         } else if model.visiblePhotos.isEmpty {
-            message("没有符合条件的照片", "当前只显示“\(library.cullFilter.title)”。", "显示全部") {
+            EmptyMessage(title: "没有符合条件的照片", detail: "当前只显示“\(library.cullFilter.title)”。", action: "显示全部") {
                 model.setCullFilter(.all)
             }
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: interface.tileWidth), spacing: 10)], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: interface.tileWidth), spacing: 14)], spacing: 14) {
                         ForEach(model.visiblePhotos) { item in
                             PhotoTile(item: item, image: library.thumbnails[item.id],
                                       isPrimary: library.selectedID == item.id,
@@ -108,7 +105,7 @@ struct CullWorkspace: View {
                                 .contextMenu { PhotoMarkMenu(model: model, item: item) }
                                 .id(item.id)
                         }
-                    }.padding(.horizontal, 14).padding(.bottom, 14)
+                    }.padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 18)
                 }
                 .onAppear { proxy.scrollTo(library.selectedID) }
                 .onChange(of: library.selectedID) { proxy.scrollTo($0) }
@@ -129,21 +126,9 @@ struct CullWorkspace: View {
                     .buttonStyle(FlatButtonStyle(isProminent: true)).disabled(library.selectedID == nil)
             }.frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 14).frame(height: 48).background(AtelierPalette.panel)
+        .padding(.horizontal, 18).frame(height: 48).background(AtelierPalette.chrome)
     }
 
-    private func heading(_ title: String) -> some View {
-        Text(title).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).padding(.bottom, 2)
-    }
-
-    private func message(_ title: String, _ detail: String, _ action: String,
-                         perform: @escaping () -> Void) -> some View {
-        VStack(spacing: 10) {
-            Text(title).font(.atelier(.title, weight: .semibold))
-            Text(detail).font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
-            Button(action, action: perform).padding(.top, 4)
-        }
-    }
 }
 
 private struct CullFolderOptions: View {

@@ -51,7 +51,7 @@ struct PortraitRetouchPanel: View {
                         tile(preset.title) { model.applyPortraitPreset(preset) }.help(preset.description)
                     }
                     tile("轻度精修") { model.applyLightPortraitStart() }.help("从很轻的磨皮与平整开始，再逐项微调")
-                }
+                }.padding(.bottom, 6)
                 AdjustmentSlider(title: "总强度", value: Binding(
                     get: { model.portraitMasterIntensity }, set: { model.setPortraitMasterIntensity($0) }),
                     range: 0...1.5, neutral: 1, percent: true)
@@ -145,7 +145,8 @@ struct PortraitRetouchPanel: View {
                  : status.hasUsableSkinMask ? "找到 \(status.detectedFaceCount) 张人脸" : "找到人脸，但皮肤区域不可用")
                 .font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft).help(status.summary)
             Spacer()
-            if !status.isDetecting { Button("重新识别") { model.requestPortraitDetection() }.disabled(model.batchRunning) }
+            if !status.isDetecting { Button("重新识别") { model.requestPortraitDetection() }.disabled(model.batchRunning)
+                .buttonStyle(FlatButtonStyle(isQuiet: true)).padding(.trailing, -8) }
         }
     }
 
@@ -156,19 +157,11 @@ struct PortraitRetouchPanel: View {
                 tile(preset.title, isSelected: matched == preset) { model.applySkinTexturePreset(preset, strength: 1) }
                     .help(preset.summary)
             }
-        }.padding(.bottom, 4)
+        }.padding(.bottom, 6)
     }
 
     private func tile(_ title: String, isSelected: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.atelier(.label)).lineLimit(1).minimumScaleFactor(0.85)
-                .foregroundColor(isSelected ? AtelierPalette.accent : AtelierPalette.ink)
-                .frame(maxWidth: .infinity, minHeight: 30)
-                .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(AtelierPalette.fill))
-                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium)
-                    .strokeBorder(isSelected ? AtelierPalette.accent : .clear, lineWidth: 1))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        TileButton(title: title, isSelected: isSelected, action: action)
     }
 
     private func module<Content: View>(_ type: PortraitModuleType, _ title: String, startsOpen: Bool = false,
@@ -758,7 +751,7 @@ struct PortraitRetouchPanel: View {
         HStack {
             Text(title).font(.atelier(.label)).foregroundColor(AtelierPalette.inkSoft)
             Spacer(minLength: 0)
-            ColorPicker("", selection: color).labelsHidden().controlSize(.mini)
+            ColorPicker("", selection: color).labelsHidden().controlSize(.mini).panelColorWell()
         }.classicPadding(.bottom, 8)
     }
 

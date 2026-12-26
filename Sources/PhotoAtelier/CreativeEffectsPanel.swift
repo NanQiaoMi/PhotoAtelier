@@ -17,7 +17,7 @@ struct CreativeEffectsPanel: View {
 
             // Quick Preset Pills
             if AtelierTheme.isWorkspace {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) { quickPills }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) { quickPills }.padding(.bottom, 6)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) { quickPills }.padding(.vertical, 2)
@@ -70,17 +70,20 @@ struct CreativeEffectsPanel: View {
         }
     }
 
-    private func quickPill(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.atelier(.caption, weight: .medium))
-                .foregroundColor(AtelierPalette.ink)
-                .padding(.horizontal, 6).padding(.vertical, 2.5)
-                .frame(maxWidth: AtelierTheme.isWorkspace ? .infinity : nil, minHeight: AtelierTheme.isWorkspace ? 30 : nil)
-                .background(AtelierTheme.isWorkspace ? AtelierPalette.fill : AtelierPalette.raised)
-                .clipShape(RoundedRectangle(cornerRadius: AtelierTheme.isWorkspace ? AtelierRadius.medium : AtelierRadius.capsule))
+    @ViewBuilder private func quickPill(_ title: String, action: @escaping () -> Void) -> some View {
+        if AtelierTheme.isWorkspace {
+            TileButton(title: title, action: action)
+        } else {
+            Button(action: action) {
+                Text(title)
+                    .font(.atelier(.caption, weight: .medium))
+                    .foregroundColor(AtelierPalette.ink)
+                    .padding(.horizontal, 6).padding(.vertical, 2.5)
+                    .background(AtelierPalette.raised)
+                    .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.capsule))
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private func binding(_ key: WritableKeyPath<CreativeEffectsSettings, Double>) -> Binding<Double> {

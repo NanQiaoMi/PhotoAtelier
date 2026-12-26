@@ -204,7 +204,7 @@ struct ColorToolsPanel: View {
                 Spacer(minLength: 0)
                 Button("删除点") { deleteSelectedCurvePoint() }
                     .disabled(selectedCurvePoint == nil || displayedCurvePoints.count <= 2)
-            }.font(.atelier(.caption)).buttonStyle(.plain)
+            }.font(.atelier(.caption)).buttonStyle(.plain).padding(.top, AtelierTheme.isWorkspace ? 6 : 0)
                 .foregroundColor(AtelierPalette.link)
                 .classicPadding(.top, 8)
         }

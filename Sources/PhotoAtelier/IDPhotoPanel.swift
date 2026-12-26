@@ -31,7 +31,7 @@ struct IDPhotoPanel: View {
 
     private var workspaceBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Toggle("换背景与证件照", isOn: enabledBinding).toggleStyle(AtelierToggle(.switch)).disabled(!canEdit)
+            Toggle("换背景与证件照", isOn: enabledBinding).toggleStyle(AtelierToggle(.switch)).disabled(!canEdit).padding(.top, 8)
             if isActive { Text(statusText).statusText().padding(.top, 4) }
             Rectangle().fill(AtelierPalette.line).frame(height: 1).padding(.top, 14)
             Group {
