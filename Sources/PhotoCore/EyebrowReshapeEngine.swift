@@ -236,21 +236,35 @@ public enum EyebrowReshapeEngine {
 
         for face in faces {
             guard let geometry = EyebrowGeometry(face: face, imageSize: imageSize) else { continue }
-            addEyebrowControls(to: &field, geometry: geometry, settings: settings, imageSize: imageSize)
+
+            // R10-2a: each face gets its own field so the background guard over
+            // one face cannot wipe the warp already written for another.
+            var faceField = WarpField(columns: resolution, rows: resolution)
+            addEyebrowControls(to: &faceField, geometry: geometry, settings: settings, imageSize: imageSize)
 
             // Protected bounding box around upper face / eye-brow region
-            var protectedRect = geometry.boundingBox
-            protectedRect = protectedRect.insetBy(
+            let protectedRect = geometry.boundingBox.insetBy(
                 dx: -geometry.boundingBox.width * 0.20,
                 dy: -geometry.boundingBox.height * 0.20
             )
             let feather = max(Double(geometry.boundingBox.width), Double(geometry.boundingBox.height)) * 0.25
-            field.attenuateOutside(rect: protectedRect, feather: feather)
+            faceField.attenuateOutside(rect: protectedRect, feather: feather)
+            field.add(faceField)
         }
 
         field.smooth(passes: 2)
         field.clampMagnitude()
         return field
+    }
+
+    /// Converts a face-local `(right, up)` displacement into the image-space
+    /// vector `WarpField` expects. For an upright face this is `(right, up)`.
+    private static func localVector(
+        _ frame: FaceLocalFrame,
+        right: Double,
+        up: Double
+    ) -> SIMD2<Double> {
+        right * frame.rightAxis + up * frame.upAxis
     }
 
     private static func addEyebrowControls(
@@ -262,24 +276,26 @@ public enum EyebrowReshapeEngine {
         let fw = geometry.faceWidth
         let fh = geometry.faceHeight
         let bw = geometry.leftBrowWidth
+        let frame = geometry.frame
 
         // 1. 眉尾高度与走势提拉 (browTailLift: -0.5...0.5)
         // 正值向上提拉眉尾消除下垂八字眉，负值舒缓过于上挑的眉毛
         if abs(settings.browTailLift) > 0.0001 {
-            let tailLiftDy = settings.browTailLift * fh * 0.12
+            let tailLiftUp = settings.browTailLift * fh * 0.12
             let rx = bw * 0.45
             let ry = fh * 0.09
+            let lift = localVector(frame, right: 0, up: tailLiftUp)
 
             field.addGaussian(
                 center: geometry.leftTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, tailLiftDy),
+                displacement: lift,
                 falloff: .cosine
             )
             field.addGaussian(
                 center: geometry.rightTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, tailLiftDy),
+                displacement: lift,
                 falloff: .cosine
             )
         }
@@ -287,36 +303,38 @@ public enum EyebrowReshapeEngine {
         // 2. 眉毛粗细饱满度微调 (browThickness: -0.5...0.5)
         // 正值增粗饱满细弱眉毛，负值纤细化浓粗生硬眉毛
         if abs(settings.browThickness) > 0.0001 {
-            let thickDy = settings.browThickness * fh * 0.07
+            let thickUp = settings.browThickness * fh * 0.07
             let rx = bw * 0.50
             let ry = fh * 0.08
+            let upper = localVector(frame, right: 0, up: thickUp)
+            let lower = localVector(frame, right: 0, up: -thickUp)
 
             // 上边缘向上扩展
             field.addGaussian(
-                center: CGPoint(x: geometry.leftArch.x, y: geometry.leftArch.y + CGFloat(fh * 0.02)),
+                center: frame.offset(geometry.leftArch, right: 0, up: fh * 0.02),
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, thickDy),
+                displacement: upper,
                 falloff: .cosine
             )
             // 下边缘向下扩展
             field.addGaussian(
-                center: CGPoint(x: geometry.leftArch.x, y: geometry.leftArch.y - CGFloat(fh * 0.02)),
+                center: frame.offset(geometry.leftArch, right: 0, up: -fh * 0.02),
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, -thickDy),
+                displacement: lower,
                 falloff: .cosine
             )
 
             // 右眉同理
             field.addGaussian(
-                center: CGPoint(x: geometry.rightArch.x, y: geometry.rightArch.y + CGFloat(fh * 0.02)),
+                center: frame.offset(geometry.rightArch, right: 0, up: fh * 0.02),
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, thickDy),
+                displacement: upper,
                 falloff: .cosine
             )
             field.addGaussian(
-                center: CGPoint(x: geometry.rightArch.x, y: geometry.rightArch.y - CGFloat(fh * 0.02)),
+                center: frame.offset(geometry.rightArch, right: 0, up: -fh * 0.02),
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, -thickDy),
+                displacement: lower,
                 falloff: .cosine
             )
         }
@@ -324,37 +342,41 @@ public enum EyebrowReshapeEngine {
         // 3. 眉身长度与眉梢延展 (browLength: -0.5...0.5)
         // 正值向外延展短眉眉梢，负值适度收敛短眉梢
         if abs(settings.browLength) > 0.0001 {
-            let lenDx = settings.browLength * fw * 0.08
+            let len = settings.browLength * fw * 0.08
             let rx = bw * 0.40
             let ry = fh * 0.08
 
-            // 左眉梢向左延展 (-dx)
+            // 左眉梢向外延展 (-right)，并轻微下沉
             field.addGaussian(
                 center: geometry.leftTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(-lenDx, -lenDx * 0.25),
+                displacement: localVector(frame, right: -len, up: -len * 0.25),
                 falloff: .cosine
             )
-            // 右眉梢向右延展 (+dx)
+            // 右眉梢向外延展 (+right)，并轻微下沉
             field.addGaussian(
                 center: geometry.rightTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(lenDx, -lenDx * 0.25),
+                displacement: localVector(frame, right: len, up: -len * 0.25),
                 falloff: .cosine
             )
         }
 
         // 4. 双眉对称性智能校准 (browSymmetry: 0.0...1.0)
-        // 自动将双侧眉毛向对称中位线插值
+        // 自动将双侧眉毛向对称中位线插值。R10-2a: 高度差在面部自身的 up 轴上比较，
+        // 正常歪头下左右对称的双眉不会因为图像 y 差被误判成高低眉。
         if settings.browSymmetry > 0.0001 {
-            let meanArchY = (geometry.leftArch.y + geometry.rightArch.y) * 0.5
-            let meanTailY = (geometry.leftTail.y + geometry.rightTail.y) * 0.5
+            let leftArchUp = frame.projectUp(geometry.leftArch)
+            let rightArchUp = frame.projectUp(geometry.rightArch)
+            let leftTailUp = frame.projectUp(geometry.leftTail)
+            let rightTailUp = frame.projectUp(geometry.rightTail)
+            let meanArchUp = (leftArchUp + rightArchUp) * 0.5
+            let meanTailUp = (leftTailUp + rightTailUp) * 0.5
 
-            let leftArchDeltaY = (meanArchY - geometry.leftArch.y) * settings.browSymmetry
-            let rightArchDeltaY = (meanArchY - geometry.rightArch.y) * settings.browSymmetry
-
-            let leftTailDeltaY = (meanTailY - geometry.leftTail.y) * settings.browSymmetry
-            let rightTailDeltaY = (meanTailY - geometry.rightTail.y) * settings.browSymmetry
+            let leftArchDelta = (meanArchUp - leftArchUp) * settings.browSymmetry
+            let rightArchDelta = (meanArchUp - rightArchUp) * settings.browSymmetry
+            let leftTailDelta = (meanTailUp - leftTailUp) * settings.browSymmetry
+            let rightTailDelta = (meanTailUp - rightTailUp) * settings.browSymmetry
 
             let rx = bw * 0.45
             let ry = fh * 0.09
@@ -362,26 +384,26 @@ public enum EyebrowReshapeEngine {
             field.addGaussian(
                 center: geometry.leftArch,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, leftArchDeltaY),
+                displacement: localVector(frame, right: 0, up: leftArchDelta),
                 falloff: .cosine
             )
             field.addGaussian(
                 center: geometry.rightArch,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, rightArchDeltaY),
+                displacement: localVector(frame, right: 0, up: rightArchDelta),
                 falloff: .cosine
             )
 
             field.addGaussian(
                 center: geometry.leftTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, leftTailDeltaY),
+                displacement: localVector(frame, right: 0, up: leftTailDelta),
                 falloff: .cosine
             )
             field.addGaussian(
                 center: geometry.rightTail,
                 radiusX: rx, radiusY: ry,
-                displacement: SIMD2<Double>(0, rightTailDeltaY),
+                displacement: localVector(frame, right: 0, up: rightTailDelta),
                 falloff: .cosine
             )
         }
@@ -557,6 +579,8 @@ public enum EyebrowReshapeEngine {
 
 public struct EyebrowGeometry: Equatable {
     public var boundingBox: CGRect
+    /// R10-2a: the face's own orthonormal basis, shared with every other warp.
+    public var frame: FaceLocalFrame
     public var leftHead: CGPoint
     public var leftArch: CGPoint
     public var leftTail: CGPoint
@@ -572,6 +596,8 @@ public struct EyebrowGeometry: Equatable {
         guard face.hasUsableGeometry else { return nil }
         self.boundingBox = face.boundingBox
         let box = face.boundingBox
+        let frame = FaceLocalFrame(face: face)
+        self.frame = frame
 
         let fw = max(0.02, Double(box.width))
         let fh = max(0.02, Double(box.height))
@@ -579,14 +605,25 @@ public struct EyebrowGeometry: Equatable {
         let validLeftBrow = face.leftEyebrow.filter { $0.x.isFinite && $0.y.isFinite }
         let validRightBrow = face.rightEyebrow.filter { $0.x.isFinite && $0.y.isFinite }
 
-        // Left Eyebrow (Image Left: smaller X)
+        func medial(_ points: [CGPoint]) -> CGPoint? {
+            points.max(by: { frame.projectRight($0) < frame.projectRight($1) })
+        }
+        func lateral(_ points: [CGPoint]) -> CGPoint? {
+            points.min(by: { frame.projectRight($0) < frame.projectRight($1) })
+        }
+        func peak(_ points: [CGPoint]) -> CGPoint? {
+            points.max(by: { frame.projectUp($0) < frame.projectUp($1) })
+        }
+
+        // Left Eyebrow (image left). R10-2a: head/tail/arch are ordered along the
+        // face's own right and up axes, so a tilted brow keeps its inner head on
+        // the nose side and its peak at the true top of the brow.
         if !validLeftBrow.isEmpty {
-            // Head is medial (largest X), Tail is lateral (smallest X), Arch is peak (largest Y)
-            self.leftHead = validLeftBrow.max(by: { $0.x < $1.x }) ??
+            self.leftHead = medial(validLeftBrow) ??
                 CGPoint(x: box.minX + box.width * 0.42, y: box.minY + box.height * 0.70)
-            self.leftTail = validLeftBrow.min(by: { $0.x < $1.x }) ??
+            self.leftTail = lateral(validLeftBrow) ??
                 CGPoint(x: box.minX + box.width * 0.18, y: box.minY + box.height * 0.68)
-            self.leftArch = validLeftBrow.max(by: { $0.y < $1.y }) ??
+            self.leftArch = peak(validLeftBrow) ??
                 CGPoint(x: box.minX + box.width * 0.28, y: box.minY + box.height * 0.73)
         } else {
             self.leftHead = CGPoint(x: box.minX + box.width * 0.42, y: box.minY + box.height * 0.70)
@@ -594,14 +631,14 @@ public struct EyebrowGeometry: Equatable {
             self.leftTail = CGPoint(x: box.minX + box.width * 0.18, y: box.minY + box.height * 0.68)
         }
 
-        // Right Eyebrow (Image Right: larger X)
+        // Right Eyebrow (image right): the head is the point nearest the nose
+        // (-right), the tail is the outermost (+right).
         if !validRightBrow.isEmpty {
-            // Head is medial (smallest X), Tail is lateral (largest X), Arch is peak (largest Y)
-            self.rightHead = validRightBrow.min(by: { $0.x < $1.x }) ??
+            self.rightHead = lateral(validRightBrow) ??
                 CGPoint(x: box.maxX - box.width * 0.42, y: box.minY + box.height * 0.70)
-            self.rightTail = validRightBrow.max(by: { $0.x < $1.x }) ??
+            self.rightTail = medial(validRightBrow) ??
                 CGPoint(x: box.maxX - box.width * 0.18, y: box.minY + box.height * 0.68)
-            self.rightArch = validRightBrow.max(by: { $0.y < $1.y }) ??
+            self.rightArch = peak(validRightBrow) ??
                 CGPoint(x: box.maxX - box.width * 0.28, y: box.minY + box.height * 0.73)
         } else {
             self.rightHead = CGPoint(x: box.maxX - box.width * 0.42, y: box.minY + box.height * 0.70)
@@ -611,7 +648,7 @@ public struct EyebrowGeometry: Equatable {
 
         self.faceWidth = fw
         self.faceHeight = fh
-        self.leftBrowWidth = max(0.02, Double(abs(leftHead.x - leftTail.x)))
-        self.rightBrowWidth = max(0.02, Double(abs(rightTail.x - rightHead.x)))
+        self.leftBrowWidth = max(0.02, abs(frame.projectRight(leftHead) - frame.projectRight(leftTail)))
+        self.rightBrowWidth = max(0.02, abs(frame.projectRight(rightTail) - frame.projectRight(rightHead)))
     }
 }

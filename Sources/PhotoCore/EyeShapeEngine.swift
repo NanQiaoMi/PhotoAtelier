@@ -131,14 +131,21 @@ public enum EyeShapeEngine {
 
         for face in faces {
             guard let geometry = EyeShapeGeometry(face: face, imageSize: imageSize) else { continue }
-            addEyeShapeControls(to: &field, geometry: geometry, settings: settings, imageSize: imageSize)
+
+            // R10-2a: each face owns its displacement field so the background
+            // guard above one face can never erase the warp a previous face
+            // already wrote into the shared field.
+            var faceField = WarpField(columns: resolution, rows: resolution)
+            addEyeShapeControls(to: &faceField, geometry: geometry, settings: settings, imageSize: imageSize)
 
             // Background protection around the eyes
-            var protectedRect = geometry.boundingBox
-            protectedRect = protectedRect.insetBy(dx: -geometry.boundingBox.width * 0.20,
-                                                  dy: -geometry.boundingBox.height * 0.25)
+            let protectedRect = geometry.boundingBox.insetBy(
+                dx: -geometry.boundingBox.width * 0.20,
+                dy: -geometry.boundingBox.height * 0.25
+            )
             let feather = max(Double(geometry.boundingBox.width), Double(geometry.boundingBox.height)) * 0.25
-            field.attenuateOutside(rect: protectedRect, feather: feather)
+            faceField.attenuateOutside(rect: protectedRect, feather: feather)
+            field.add(faceField)
         }
 
         field.smooth(passes: 2)
@@ -148,20 +155,32 @@ public enum EyeShapeEngine {
 
     // MARK: - Eye Shape Controls
 
+    /// Converts a face-local `(right, up)` displacement into the image-space
+    /// vector `WarpField` expects. For an upright face this is `(right, up)`.
+    private static func localVector(
+        _ frame: FaceLocalFrame,
+        right: Double,
+        up: Double
+    ) -> SIMD2<Double> {
+        right * frame.rightAxis + up * frame.upAxis
+    }
+
     private static func addEyeShapeControls(
         to field: inout WarpField,
         geometry: EyeShapeGeometry,
         settings: EyeShapeSettings,
         imageSize: CGSize
     ) {
+        let frame = geometry.frame
+
         // Process Left Eye (image-left)
         if let left = geometry.leftEyeMetrics {
-            addSingleEyeControls(to: &field, eye: left, isLeftEye: true, settings: settings)
+            addSingleEyeControls(to: &field, eye: left, isLeftEye: true, settings: settings, frame: frame)
         }
 
         // Process Right Eye (image-right)
         if let right = geometry.rightEyeMetrics {
-            addSingleEyeControls(to: &field, eye: right, isLeftEye: false, settings: settings)
+            addSingleEyeControls(to: &field, eye: right, isLeftEye: false, settings: settings, frame: frame)
         }
 
         // Interpupillary Distance (眼距微调)
@@ -169,23 +188,23 @@ public enum EyeShapeEngine {
            let left = geometry.leftEyeMetrics, let right = geometry.rightEyeMetrics {
             let avgWidth = (left.width + right.width) * 0.5
             let avgHeight = (left.height + right.height) * 0.5
-            let shiftX = avgWidth * 0.32 * settings.interpupillaryDistance
+            let shiftRight = avgWidth * 0.32 * settings.interpupillaryDistance
 
-            // Left eye: +distance moves -X (leftward, away from nose), -distance moves +X (rightward, toward nose)
+            // +distance widens: the left eye moves away from the nose along
+            // -right, the right eye along +right. Both are face-local, so a
+            // tilted head widens along the eye line rather than image x.
             field.addGaussian(
                 center: left.center,
                 radiusX: avgWidth * 0.85,
                 radiusY: avgHeight * 1.30,
-                displacement: SIMD2<Double>(-shiftX, 0),
+                displacement: localVector(frame, right: -shiftRight, up: 0),
                 falloff: .gaussian
             )
-
-            // Right eye: +distance moves +X (rightward, away from nose), -distance moves -X (leftward, toward nose)
             field.addGaussian(
                 center: right.center,
                 radiusX: avgWidth * 0.85,
                 radiusY: avgHeight * 1.30,
-                displacement: SIMD2<Double>(shiftX, 0),
+                displacement: localVector(frame, right: shiftRight, up: 0),
                 falloff: .gaussian
             )
         }
@@ -194,15 +213,15 @@ public enum EyeShapeEngine {
         if abs(settings.eyeVerticalPosition) > 0.0001 {
             let avgHeight = ((geometry.leftEyeMetrics?.height ?? 0.03) + (geometry.rightEyeMetrics?.height ?? 0.03)) * 0.5
             let avgWidth = ((geometry.leftEyeMetrics?.width ?? 0.06) + (geometry.rightEyeMetrics?.width ?? 0.06)) * 0.5
-            // Positive moves eyes downward (-Y in bottom-left origin) to shorten mid-face length
-            let shiftY = -avgHeight * 0.35 * settings.eyeVerticalPosition
+            // Positive moves eyes downward (towards -up) to shorten mid-face length
+            let shiftUp = -avgHeight * 0.35 * settings.eyeVerticalPosition
 
             if let left = geometry.leftEyeMetrics {
                 field.addGaussian(
                     center: left.center,
                     radiusX: avgWidth * 0.90,
                     radiusY: avgHeight * 1.35,
-                    displacement: SIMD2<Double>(0, shiftY),
+                    displacement: localVector(frame, right: 0, up: shiftUp),
                     falloff: .gaussian
                 )
             }
@@ -211,7 +230,7 @@ public enum EyeShapeEngine {
                     center: right.center,
                     radiusX: avgWidth * 0.90,
                     radiusY: avgHeight * 1.35,
-                    displacement: SIMD2<Double>(0, shiftY),
+                    displacement: localVector(frame, right: 0, up: shiftUp),
                     falloff: .gaussian
                 )
             }
@@ -220,8 +239,16 @@ public enum EyeShapeEngine {
         // Eye Symmetry Harmonization (双眼大小与水平对称性校准)
         if settings.eyeSymmetry > 0.0001,
            let left = geometry.leftEyeMetrics, let right = geometry.rightEyeMetrics {
-            // 1. Level eye vertical tilt/height difference
-            let dy = (right.center.y - left.center.y) * 0.5 * settings.eyeSymmetry
+            // 1. Level eye height difference measured in the face's own up axis.
+            // A symmetric pair on a tilted head projects to the same height, so
+            // a normal head roll no longer reads as a false "one eye higher".
+            //
+            // The two eye centres sit on the frame's right axis, so their up
+            // projection only differs when the centres come from pupils (real
+            // detector output) or from a genuinely asymmetric eye shape. Pure
+            // roll alone can therefore never trigger this correction.
+            let dy = (frame.projectUp(right.center) - frame.projectUp(left.center))
+                * 0.5 * settings.eyeSymmetry
             let avgHeight = (left.height + right.height) * 0.5
             let avgWidth = (left.width + right.width) * 0.5
 
@@ -230,14 +257,14 @@ public enum EyeShapeEngine {
                     center: left.center,
                     radiusX: avgWidth * 0.80,
                     radiusY: avgHeight * 1.20,
-                    displacement: SIMD2<Double>(0, dy),
+                    displacement: localVector(frame, right: 0, up: dy),
                     falloff: .gaussian
                 )
                 field.addGaussian(
                     center: right.center,
                     radiusX: avgWidth * 0.80,
                     radiusY: avgHeight * 1.20,
-                    displacement: SIMD2<Double>(0, -dy),
+                    displacement: localVector(frame, right: 0, up: -dy),
                     falloff: .gaussian
                 )
             }
@@ -251,10 +278,10 @@ public enum EyeShapeEngine {
                     let balanceFactor = min(0.35, abs(sizeRatio - 1.0) * 0.40) * settings.eyeSymmetry
                     if sizeRatio < 1.0 {
                         // Left eye is smaller: subtle expansion
-                        expandEye(to: &field, eye: left, factor: balanceFactor)
+                        expandEye(to: &field, eye: left, factor: balanceFactor, frame: frame)
                     } else {
                         // Right eye is smaller: subtle expansion
-                        expandEye(to: &field, eye: right, factor: balanceFactor)
+                        expandEye(to: &field, eye: right, factor: balanceFactor, frame: frame)
                     }
                 }
             }
@@ -265,42 +292,41 @@ public enum EyeShapeEngine {
         to field: inout WarpField,
         eye: SingleEyeMetrics,
         isLeftEye: Bool,
-        settings: EyeShapeSettings
+        settings: EyeShapeSettings,
+        frame: FaceLocalFrame
     ) {
         let ew = eye.width
         let eh = eye.height
 
         // 1. 开内眼角 (Inner Canthoplasty)
         if settings.innerCanthoplasty > 0.0001 {
-            let canthoX = ew * 0.20 * settings.innerCanthoplasty
-            // For left eye (image-left), inner canthus is at max X, so moving medially is +X
-            // For right eye (image-right), inner canthus is at min X, so moving medially is -X
-            let dx = isLeftEye ? canthoX : -canthoX
-            let dy = -eh * 0.04 * settings.innerCanthoplasty // slight downward natural slant
+            let canthoRight = ew * 0.20 * settings.innerCanthoplasty
+            // Medial is +right on the image-left eye and -right on the image-right eye.
+            let right = isLeftEye ? canthoRight : -canthoRight
+            let up = -eh * 0.04 * settings.innerCanthoplasty // slight downward natural slant
 
             field.addGaussian(
                 center: eye.innerCanthus,
                 radiusX: ew * 0.42,
                 radiusY: eh * 0.70,
-                displacement: SIMD2<Double>(dx, dy),
+                displacement: localVector(frame, right: right, up: up),
                 falloff: .gaussian
             )
         }
 
         // 2. 开外眼角与眼尾下至 (Outer Canthoplasty & Lower Lid Drop)
         if settings.outerCanthoplasty > 0.0001 {
-            let canthoX = ew * 0.22 * settings.outerCanthoplasty
-            // For left eye, outer canthus is at min X, moving laterally is -X
-            // For right eye, outer canthus is at max X, moving laterally is +X
-            let dx = isLeftEye ? -canthoX : canthoX
-            // Droop outer canthus downward (-Y) for natural enlarged lower lid extension
-            let dy = -eh * 0.18 * settings.outerCanthoplasty
+            let canthoRight = ew * 0.22 * settings.outerCanthoplasty
+            // Lateral is -right on the image-left eye and +right on the image-right eye.
+            let right = isLeftEye ? -canthoRight : canthoRight
+            // Droop outer canthus downward for natural enlarged lower lid extension
+            let up = -eh * 0.18 * settings.outerCanthoplasty
 
             field.addGaussian(
                 center: eye.outerCanthus,
                 radiusX: ew * 0.45,
                 radiusY: eh * 0.75,
-                displacement: SIMD2<Double>(dx, dy),
+                displacement: localVector(frame, right: right, up: up),
                 falloff: .gaussian
             )
         }
@@ -310,28 +336,28 @@ public enum EyeShapeEngine {
             // Positive increases vertical aperture (round eye), negative flattens (almond/cat eye)
             let dy = eh * 0.38 * settings.eyeRoundness
 
-            // Upper lid moves +Y
+            // Upper lid moves +up
             field.addGaussian(
                 center: eye.upperLidApex,
                 radiusX: ew * 0.45,
                 radiusY: eh * 0.55,
-                displacement: SIMD2<Double>(0, dy),
+                displacement: localVector(frame, right: 0, up: dy),
                 falloff: .gaussian
             )
 
-            // Lower lid moves -Y
+            // Lower lid moves -up
             field.addGaussian(
                 center: eye.lowerLidCenter,
                 radiusX: ew * 0.45,
                 radiusY: eh * 0.55,
-                displacement: SIMD2<Double>(0, -dy),
+                displacement: localVector(frame, right: 0, up: -dy),
                 falloff: .gaussian
             )
         }
 
         // 4. 眼位倾斜与走势校准 (Eye Tilt)
         if abs(settings.eyeTilt) > 0.0001 {
-            // Positive lifts outer canthus (+Y) and lowers inner canthus slightly (-Y)
+            // Positive lifts outer canthus (+up) and lowers inner canthus slightly (-up)
             let dyOuter = eh * 0.42 * settings.eyeTilt
             let dyInner = -eh * 0.12 * settings.eyeTilt
 
@@ -339,7 +365,7 @@ public enum EyeShapeEngine {
                 center: eye.outerCanthus,
                 radiusX: ew * 0.42,
                 radiusY: eh * 0.68,
-                displacement: SIMD2<Double>(0, dyOuter),
+                displacement: localVector(frame, right: 0, up: dyOuter),
                 falloff: .gaussian
             )
 
@@ -347,32 +373,46 @@ public enum EyeShapeEngine {
                 center: eye.innerCanthus,
                 radiusX: ew * 0.35,
                 radiusY: eh * 0.55,
-                displacement: SIMD2<Double>(0, dyInner),
+                displacement: localVector(frame, right: 0, up: dyInner),
                 falloff: .gaussian
             )
         }
     }
 
-    private static func expandEye(to field: inout WarpField, eye: SingleEyeMetrics, factor: Double) {
+    private static func expandEye(
+        to field: inout WarpField,
+        eye: SingleEyeMetrics,
+        factor: Double,
+        frame: FaceLocalFrame
+    ) {
         let ew = eye.width
         let eh = eye.height
         let radX = ew * 0.75
         let radY = eh * 1.10
         let expandDist = factor * 0.008
 
-        // Displace radially outward from eye center
-        field.addGaussian(center: CGPoint(x: eye.center.x - ew * 0.3, y: eye.center.y),
+        // Displace radially outward from the eye centre along the face axes.
+        let rightPoint = frame.offset(eye.center, right: ew * 0.3, up: 0)
+        let leftPoint = frame.offset(eye.center, right: -ew * 0.3, up: 0)
+        let upperPoint = frame.offset(eye.center, right: 0, up: eh * 0.3)
+        let lowerPoint = frame.offset(eye.center, right: 0, up: -eh * 0.3)
+
+        field.addGaussian(center: leftPoint,
                           radiusX: radX * 0.5, radiusY: radY * 0.5,
-                          displacement: SIMD2<Double>(-expandDist, 0), falloff: .gaussian)
-        field.addGaussian(center: CGPoint(x: eye.center.x + ew * 0.3, y: eye.center.y),
+                          displacement: localVector(frame, right: -expandDist, up: 0),
+                          falloff: .gaussian)
+        field.addGaussian(center: rightPoint,
                           radiusX: radX * 0.5, radiusY: radY * 0.5,
-                          displacement: SIMD2<Double>(expandDist, 0), falloff: .gaussian)
-        field.addGaussian(center: CGPoint(x: eye.center.x, y: eye.center.y + eh * 0.3),
+                          displacement: localVector(frame, right: expandDist, up: 0),
+                          falloff: .gaussian)
+        field.addGaussian(center: upperPoint,
                           radiusX: radX * 0.5, radiusY: radY * 0.5,
-                          displacement: SIMD2<Double>(0, expandDist), falloff: .gaussian)
-        field.addGaussian(center: CGPoint(x: eye.center.x, y: eye.center.y - eh * 0.3),
+                          displacement: localVector(frame, right: 0, up: expandDist),
+                          falloff: .gaussian)
+        field.addGaussian(center: lowerPoint,
                           radiusX: radX * 0.5, radiusY: radY * 0.5,
-                          displacement: SIMD2<Double>(0, -expandDist), falloff: .gaussian)
+                          displacement: localVector(frame, right: 0, up: -expandDist),
+                          falloff: .gaussian)
     }
 }
 
@@ -402,18 +442,26 @@ public struct SingleEyeMetrics: Equatable {
 
 public struct EyeShapeGeometry: Equatable {
     public var boundingBox: CGRect
+    /// R10-2a: the face's own orthonormal basis, shared with every other warp.
+    public var frame: FaceLocalFrame
     public var leftEyeMetrics: SingleEyeMetrics?
     public var rightEyeMetrics: SingleEyeMetrics?
 
     public init?(face: FaceLandmarkSet, imageSize: CGSize) {
         guard face.hasUsableGeometry, !face.leftEye.isEmpty || !face.rightEye.isEmpty else { return nil }
         self.boundingBox = face.boundingBox
+        let frame = FaceLocalFrame(face: face)
+        self.frame = frame
 
         if !face.leftEye.isEmpty {
-            self.leftEyeMetrics = Self.extractMetrics(points: face.leftEye, pupil: face.leftPupil, isLeftEye: true)
+            self.leftEyeMetrics = Self.extractMetrics(
+                points: face.leftEye, pupil: face.leftPupil, isLeftEye: true, frame: frame
+            )
         }
         if !face.rightEye.isEmpty {
-            self.rightEyeMetrics = Self.extractMetrics(points: face.rightEye, pupil: face.rightPupil, isLeftEye: false)
+            self.rightEyeMetrics = Self.extractMetrics(
+                points: face.rightEye, pupil: face.rightPupil, isLeftEye: false, frame: frame
+            )
         }
 
         if self.leftEyeMetrics == nil && self.rightEyeMetrics == nil {
@@ -421,29 +469,37 @@ public struct EyeShapeGeometry: Equatable {
         }
     }
 
-    private static func extractMetrics(points: [CGPoint], pupil: CGPoint?, isLeftEye: Bool) -> SingleEyeMetrics? {
+    private static func extractMetrics(
+        points: [CGPoint],
+        pupil: CGPoint?,
+        isLeftEye: Bool,
+        frame: FaceLocalFrame
+    ) -> SingleEyeMetrics? {
         guard points.count >= 3 else { return nil }
 
-        let minXPt = points.min(by: { $0.x < $1.x })!
-        let maxXPt = points.max(by: { $0.x < $1.x })!
-        let minYPt = points.min(by: { $0.y < $1.y })!
-        let maxYPt = points.max(by: { $0.y < $1.y })!
+        // R10-2a: canthi and lid extremes are found along the face's own right
+        // and up axes, so a tilted head keeps its inner corner on the nose side
+        // instead of whichever landmark happens to have the smallest image x.
+        let minRightPt = points.min(by: { frame.projectRight($0) < frame.projectRight($1) })!
+        let maxRightPt = points.max(by: { frame.projectRight($0) < frame.projectRight($1) })!
+        let minUpPt = points.min(by: { frame.projectUp($0) < frame.projectUp($1) })!
+        let maxUpPt = points.max(by: { frame.projectUp($0) < frame.projectUp($1) })!
 
-        // For image-left eye, inner canthus faces face center (larger X), outer canthus faces temple (smaller X)
-        // For image-right eye, inner canthus faces face center (smaller X), outer canthus faces temple (larger X)
-        let inner = isLeftEye ? maxXPt : minXPt
-        let outer = isLeftEye ? minXPt : maxXPt
+        // For the image-left eye the inner canthus faces the nose (+right); for
+        // the image-right eye it faces the nose (-right).
+        let inner = isLeftEye ? maxRightPt : minRightPt
+        let outer = isLeftEye ? minRightPt : maxRightPt
 
-        let upper = maxYPt
-        let lower = minYPt
+        let upper = maxUpPt
+        let lower = minUpPt
 
-        let width = max(0.01, abs(Double(outer.x - inner.x)))
-        let height = max(0.005, abs(Double(upper.y - lower.y)))
+        let width = max(0.01, abs(frame.projectRight(outer) - frame.projectRight(inner)))
+        let height = max(0.005, abs(frame.projectUp(upper) - frame.projectUp(lower)))
 
-        let calculatedCenter = CGPoint(
-            x: (inner.x + outer.x) * 0.5,
-            y: (upper.y + lower.y) * 0.5
-        )
+        let midRight = (frame.projectRight(inner) + frame.projectRight(outer)) * 0.5
+        let midUp = (frame.projectUp(upper) + frame.projectUp(lower)) * 0.5
+        let basis = frame.worldVector(right: midRight, up: midUp)
+        let calculatedCenter = CGPoint(x: basis.dx, y: basis.dy)
         let eyeCenter = pupil ?? calculatedCenter
 
         return SingleEyeMetrics(

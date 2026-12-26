@@ -312,4 +312,165 @@ final class EyeShapeTests: XCTestCase {
         )
         XCTAssertNoThrow(try valid.validated())
     }
+
+    // MARK: - 11. R10-2a: Head Roll Alignment
+
+    /// Builds a symmetric pair of eye contours centred on `center`.
+    private func makeSymmetricEye(
+        center: CGPoint,
+        halfWidth: Double = 0.07,
+        halfHeight: Double = 0.03
+    ) -> [CGPoint] {
+        [
+            CGPoint(x: center.x - halfWidth, y: center.y),                    // outer canthus
+            CGPoint(x: center.x - halfWidth * 0.5, y: center.y + halfHeight), // upper lid
+            CGPoint(x: center.x, y: center.y + halfHeight * 1.15),            // upper apex
+            CGPoint(x: center.x + halfWidth * 0.5, y: center.y + halfHeight),
+            CGPoint(x: center.x + halfWidth, y: center.y),                    // inner canthus
+            CGPoint(x: center.x + halfWidth * 0.5, y: center.y - halfHeight),
+            CGPoint(x: center.x, y: center.y - halfHeight * 1.1),             // lower apex
+            CGPoint(x: center.x - halfWidth * 0.5, y: center.y - halfHeight)
+        ]
+    }
+
+    private func rotated(_ points: [CGPoint], by degrees: Double, around pivot: CGPoint) -> [CGPoint] {
+        let angle = degrees * Double.pi / 180
+        let cosine = cos(angle)
+        let sine = sin(angle)
+        return points.map { point in
+            let dx = Double(point.x - pivot.x)
+            let dy = Double(point.y - pivot.y)
+            return CGPoint(x: pivot.x + CGFloat(dx * cosine - dy * sine),
+                           y: pivot.y + CGFloat(dx * sine + dy * cosine))
+        }
+    }
+
+    /// Rotates the standard test face (and its pupils) about the face centre.
+    private func rotatedFace(_ face: FaceLandmarkSet, by degrees: Double) -> FaceLandmarkSet {
+        let pivot = CGPoint(x: face.boundingBox.midX, y: face.boundingBox.midY)
+        return FaceLandmarkSet(
+            boundingBox: face.boundingBox,
+            confidence: face.confidence,
+            faceContour: rotated(face.faceContour, by: degrees, around: pivot),
+            leftEye: rotated(face.leftEye, by: degrees, around: pivot),
+            rightEye: rotated(face.rightEye, by: degrees, around: pivot),
+            leftEyebrow: rotated(face.leftEyebrow, by: degrees, around: pivot),
+            rightEyebrow: rotated(face.rightEyebrow, by: degrees, around: pivot),
+            nose: rotated(face.nose, by: degrees, around: pivot),
+            outerLips: rotated(face.outerLips, by: degrees, around: pivot),
+            innerLips: rotated(face.innerLips, by: degrees, around: pivot),
+            leftPupil: face.leftPupil.map { rotated([$0], by: degrees, around: pivot)[0] },
+            rightPupil: face.rightPupil.map { rotated([$0], by: degrees, around: pivot)[0] }
+        )
+    }
+
+    func testTiltedHeadAlignsCanthoplastyAndVerticalWarpToFaceAxes() throws {
+        let (_, uprightFace) = makeTestFaceImage()
+        let tilted = rotatedFace(uprightFace, by: 25)
+        let frame = FaceLocalFrame(face: tilted)
+        let imageSize = CGSize(width: 400, height: 400)
+
+        // Inner canthoplasty: the left eye's inner corner must move towards the
+        // nose along the face's own right axis, not along image x.
+        let cantho = EyeShapeSettings(enabled: true, innerCanthoplasty: 0.60)
+        let canthoField = EyeShapeEngine.generateWarpField(faces: [tilted], settings: cantho, imageSize: imageSize)
+        let geometry = try XCTUnwrap(EyeShapeGeometry(face: tilted, imageSize: imageSize))
+        let inner = try XCTUnwrap(geometry.leftEyeMetrics).innerCanthus
+        let innerDisplacement = canthoField.displacement(at: inner)
+
+        let alongRight = innerDisplacement.x * frame.rightAxis.x + innerDisplacement.y * frame.rightAxis.y
+        let alongUp = innerDisplacement.x * frame.upAxis.x + innerDisplacement.y * frame.upAxis.y
+        let magnitude = (innerDisplacement.x * innerDisplacement.x
+            + innerDisplacement.y * innerDisplacement.y).squareRoot()
+        XCTAssertGreaterThan(magnitude, 1e-4, "the tilted inner corner should still warp")
+        XCTAssertGreaterThan(alongRight, 0, "medial move must run along +right")
+        XCTAssertLessThan(abs(alongUp), magnitude * 0.35,
+                          "the canthoplasty vector must not leak across the up axis")
+        // The raw image-x component alone cannot explain the vector on a rolled head.
+        XCTAssertGreaterThan(abs(innerDisplacement.y), magnitude * 0.05,
+                             "a 25° roll must show a vertical image component")
+
+        // Eye vertical position: both eyes must move strictly along -up (downward
+        // in face space) when the setting is positive.
+        let vertical = EyeShapeSettings(enabled: true, eyeVerticalPosition: 0.50)
+        let verticalField = EyeShapeEngine.generateWarpField(faces: [tilted], settings: vertical, imageSize: imageSize)
+        for metrics in [geometry.leftEyeMetrics, geometry.rightEyeMetrics].compactMap({ $0 }) {
+            let d = verticalField.displacement(at: metrics.center)
+            let rightComponent = d.x * frame.rightAxis.x + d.y * frame.rightAxis.y
+            let upComponent = d.x * frame.upAxis.x + d.y * frame.upAxis.y
+            XCTAssertLessThan(upComponent, -1e-4, "positive setting lowers the eye along -up")
+            XCTAssertLessThan(abs(rightComponent), abs(upComponent) * 0.35,
+                              "vertical move must not drift sideways")
+        }
+    }
+
+    func testTiltedSymmetricEyesDoNotTriggerSymmetryCorrection() {
+        let imageSize = CGSize(width: 400, height: 400)
+        let pivot = CGPoint(x: 0.5, y: 0.5)
+        let leftCenter = CGPoint(x: 0.35, y: 0.50)
+        let rightCenter = CGPoint(x: 0.65, y: 0.50)
+
+        func face(roll degrees: Double, shiftRightPupilUp shift: Double = 0) -> FaceLandmarkSet {
+            let leftPupil = rotated([leftCenter], by: degrees, around: pivot)[0]
+            let rightPupil = rotated([CGPoint(x: rightCenter.x, y: rightCenter.y + CGFloat(shift))],
+                                     by: degrees, around: pivot)[0]
+            return FaceLandmarkSet(
+                boundingBox: CGRect(x: 0.20, y: 0.20, width: 0.60, height: 0.60),
+                leftEye: rotated(makeSymmetricEye(center: leftCenter), by: degrees, around: pivot),
+                rightEye: rotated(makeSymmetricEye(center: rightCenter), by: degrees, around: pivot),
+                leftPupil: leftPupil,
+                rightPupil: rightPupil
+            )
+        }
+
+        let symmetric = face(roll: 25)
+        let settings = EyeShapeSettings(enabled: true, eyeSymmetry: 1.0)
+        let field = EyeShapeEngine.generateWarpField(faces: [symmetric], settings: settings, imageSize: imageSize)
+        XCTAssertLessThan(field.maximumMagnitude, 1e-6,
+                          "a symmetric pair on a rolled head must not be levelled")
+
+        // Control: a genuinely higher right pupil still triggers a correction.
+        let asymmetric = face(roll: 25, shiftRightPupilUp: 0.02)
+        let controlField = EyeShapeEngine.generateWarpField(
+            faces: [asymmetric], settings: settings, imageSize: imageSize)
+        XCTAssertGreaterThan(controlField.maximumMagnitude, 1e-4,
+                             "a real height difference must still be corrected")
+    }
+
+    func testMultiFaceEyeWarpProtectsBackgroundAndPreservesEveryFace() {
+        let imageSize = CGSize(width: 400, height: 400)
+        let settings = EyeShapeSettings(enabled: true, innerCanthoplasty: 0.60)
+
+        let faceA = FaceLandmarkSet(
+            boundingBox: CGRect(x: 0.02, y: 0.02, width: 0.30, height: 0.30),
+            leftEye: makeSymmetricEye(center: CGPoint(x: 0.10, y: 0.17)),
+            rightEye: makeSymmetricEye(center: CGPoint(x: 0.24, y: 0.17))
+        )
+        let faceB = FaceLandmarkSet(
+            boundingBox: CGRect(x: 0.66, y: 0.66, width: 0.32, height: 0.32),
+            leftEye: makeSymmetricEye(center: CGPoint(x: 0.74, y: 0.82)),
+            rightEye: makeSymmetricEye(center: CGPoint(x: 0.88, y: 0.82))
+        )
+
+        let field = EyeShapeEngine.generateWarpField(
+            faces: [faceA, faceB], settings: settings, imageSize: imageSize)
+
+        let innerA = EyeShapeGeometry(face: faceA, imageSize: imageSize)?.leftEyeMetrics?.innerCanthus
+        let innerB = EyeShapeGeometry(face: faceB, imageSize: imageSize)?.leftEyeMetrics?.innerCanthus
+        let aMagnitude = innerA.map { vectorLength(field.displacement(at: $0)) } ?? 0
+        let bMagnitude = innerB.map { vectorLength(field.displacement(at: $0)) } ?? 0
+        XCTAssertGreaterThan(aMagnitude, 1e-4, "the first face must keep its warp")
+        XCTAssertGreaterThan(bMagnitude, 1e-4, "the second face must warp too")
+
+        for background in [CGPoint(x: 0.50, y: 0.50),
+                           CGPoint(x: 0.50, y: 0.10),
+                           CGPoint(x: 0.10, y: 0.90)] {
+            XCTAssertLessThan(vectorLength(field.displacement(at: background)), 1e-6,
+                              "background at \(background) must stay untouched")
+        }
+    }
+
+    private func vectorLength(_ vector: SIMD2<Double>) -> Double {
+        (vector.x * vector.x + vector.y * vector.y).squareRoot()
+    }
 }
