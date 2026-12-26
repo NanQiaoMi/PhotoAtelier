@@ -2853,16 +2853,69 @@ public struct Recipe: Codable, Equatable {
         self.automatic = automatic
     }
 
+    /// Rejects recipes whose settings need a newer version than the one they declare.
+    ///
+    /// Each gate lives in its own `@inline(never)` function on purpose. Reading
+    /// `automatic?.baseline.x` copies whole settings structs, and unoptimized builds
+    /// give every such copy its own stack slot: as one function this needed about
+    /// 1.6 MB and overflowed the 512 KB stacks of dispatch-queue threads during
+    /// batch export. Add new gates as separate functions, and keep the order: it
+    /// decides which error is reported first.
     public func validateVersion() throws {
         guard (1...34).contains(version) else {
             throw AtelierError.invalidConfiguration("不支持的配方版本：\(version)")
         }
+        try requireGradeToolsVersion()
+        try requireFacialBoneContourVersion()
+        try requireEyebrowReshapeVersion()
+        try requireFacialContourVersion()
+        try requireJawChinReshapeVersion()
+        try requireNoseReshapeVersion()
+        try requireEyeShapeVersion()
+        try requireExpressionVersion()
+        try requireFacialHairVersion()
+        try requireHairColorVersion()
+        try requireBokehBlurVersion()
+        try requireEyelidAegyoSalVersion()
+        try requireBodyReshapeVersion()
+        try requireEyeTeethVersion()
+        try requireMultiPersonVersion()
+        try requireSkyVersion()
+        try requirePetEnhancementVersion()
+        try requireFacialZonalVersion()
+        try requireBodySkinVersion()
+        try requirePortraitVersion()
+        try requireReferenceColorVersion()
+        try requireColorToolsVersion()
+        try requireLensEffectsVersion()
+        try requireLiquifyVersion()
+        try requireCertificatePhotoVersion()
+        try requireRepairBrushVersion()
+        try requireAdvancedMakeupVersion()
+        try requireClothingVersion()
+        try requireBackdropVersion()
+        try requireMakeupVersion()
+        try requireExportVersion()
+        try requireSceneIntentVersion()
+        try requireTonalCurveVersion()
+        try requireAdaptiveLUTVersion()
+        try requireCreativeEffectsVersion()
+        try requireMaskDetailAdaptationVersion()
+        try requireMaskContentSelectionVersion()
+    }
+
+    @inline(never)
+    private func requireGradeToolsVersion() throws {
         let gradeToolGroups = [adjustments.gradeTools,
                                automatic?.baseline.gradeTools,
                                automatic?.referenceSettings.gradeTools]
         guard version >= 34 || gradeToolGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的色阶、可选颜色或三原色校准需要配方版本 34，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireFacialBoneContourVersion() throws {
         let facialBoneContourGroups = [adjustments.facialBoneContour,
                                        automatic?.baseline.facialBoneContour,
                                        automatic?.referenceSettings.facialBoneContour]
@@ -2880,6 +2933,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 33 || (facialBoneContourGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasFacialBoneContourOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能全脸骨相立体光影重塑、面部折叠度与 T区/C区/下巴高光阴影精雕需要配方版本 33，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireEyebrowReshapeVersion() throws {
         let eyebrowReshapeGroups = [adjustments.eyebrowReshape,
                                     automatic?.baseline.eyebrowReshape,
                                     automatic?.referenceSettings.eyebrowReshape]
@@ -2897,6 +2954,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 32 || (eyebrowReshapeGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasEyebrowReshapeOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能眉形微雕、根根分明野生眉毛流感与双眉对称性矫正需要配方版本 32，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireFacialContourVersion() throws {
         let facialContourGroups = [adjustments.facialContour,
                                    automatic?.baseline.facialContour,
                                    automatic?.referenceSettings.facialContour]
@@ -2914,6 +2975,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 31 || (facialContourGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasFacialContourOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能太阳穴/颧骨与面部外轮廓流畅度微雕需要配方版本 31，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireJawChinReshapeVersion() throws {
         let jawChinReshapeGroups = [adjustments.jawChinReshape,
                                     automatic?.baseline.jawChinReshape,
                                     automatic?.referenceSettings.jawChinReshape]
@@ -2931,6 +2996,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 30 || (jawChinReshapeGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasJawChinReshapeOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能下颌角/下巴微雕与面部下庭轮廓重塑需要配方版本 30，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireNoseReshapeVersion() throws {
         let noseReshapeGroups = [adjustments.noseReshape,
                                  automatic?.baseline.noseReshape,
                                  automatic?.referenceSettings.noseReshape]
@@ -2948,6 +3017,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 29 || (noseReshapeGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasNoseReshapeOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能鼻部精致微雕、立体鼻梁高光与驼峰鼻/朝天鼻矫正需要配方版本 29，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireEyeShapeVersion() throws {
         let eyeShapeGroups = [adjustments.eyeShape,
                               automatic?.baseline.eyeShape,
                               automatic?.referenceSettings.eyeShape]
@@ -2965,6 +3038,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 28 || (eyeShapeGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasEyeShapeOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能眼型微雕、开眼角与眼位中庭平衡需要配方版本 28，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireExpressionVersion() throws {
         let expressionGroups = [adjustments.expression,
                                 automatic?.baseline.expression,
                                 automatic?.referenceSettings.expression]
@@ -2982,6 +3059,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 27 || (expressionGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasExpressionOverride) else {
             throw AtelierError.invalidConfiguration("非中性的智能面部微表情、微笑嘴角与唇形立体微雕需要配方版本 27，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireFacialHairVersion() throws {
         let facialHairGroups = [adjustments.facialHair,
                                 automatic?.baseline.facialHair,
                                 automatic?.referenceSettings.facialHair]
@@ -2999,6 +3080,10 @@ public struct Recipe: Codable, Equatable {
         guard version >= 26 || (facialHairGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasFacialHairOverride) else {
             throw AtelierError.invalidConfiguration("非中性的唇毛消除、胡青净化与特征痣管理需要配方版本 26，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireHairColorVersion() throws {
         let hairColorGroups = [adjustments.hairColor,
                                automatic?.baseline.hairColor,
                                automatic?.referenceSettings.hairColor]
@@ -3016,123 +3101,210 @@ public struct Recipe: Codable, Equatable {
         guard version >= 25 || (hairColorGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) && !hasHairColorOverride) else {
             throw AtelierError.invalidConfiguration("非中性的发色统一与白发修整需要配方版本 25，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireBokehBlurVersion() throws {
         let bokehGroups = [adjustments.bokehBlur,
                            automatic?.baseline.bokehBlur,
                            automatic?.referenceSettings.bokehBlur]
         guard version >= 24 || bokehGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的大光圈景深虚化与光斑雕刻需要配方版本 24，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireEyelidAegyoSalVersion() throws {
         let eyelidGroups = [adjustments.eyelidAegyoSal,
                             automatic?.baseline.eyelidAegyoSal,
                             automatic?.referenceSettings.eyelidAegyoSal]
         guard version >= 23 || eyelidGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的双眼皮雕刻、双眼皮贴修饰与卧蚕塑形需要配方版本 23，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireBodyReshapeVersion() throws {
         let bodyReshapeGroups = [adjustments.bodyReshape,
                                  automatic?.baseline.bodyReshape,
                                  automatic?.referenceSettings.bodyReshape]
         guard version >= 22 || bodyReshapeGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的全身身形美化与姿态骨骼点塑形需要配方版本 22，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireEyeTeethVersion() throws {
         let eyeTeethGroups = [adjustments.eyeTeeth,
                               automatic?.baseline.eyeTeeth,
                               automatic?.referenceSettings.eyeTeeth]
         guard version >= 21 || eyeTeethGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的眼神光与牙齿美学精修需要配方版本 21，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireMultiPersonVersion() throws {
         let multiPersonGroups = [adjustments.multiPerson,
                                  automatic?.baseline.multiPerson,
                                  automatic?.referenceSettings.multiPerson]
         guard version >= 20 || multiPersonGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的多人脸分组独立精修需要配方版本 20，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireSkyVersion() throws {
         let skyGroups = [adjustments.sky,
                          automatic?.baseline.sky,
                          automatic?.referenceSettings.sky]
         guard version >= 19 || skyGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的天空氛围与置换需要配方版本 19，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requirePetEnhancementVersion() throws {
         let petGroups = [adjustments.petEnhancement,
                          automatic?.baseline.petEnhancement,
                          automatic?.referenceSettings.petEnhancement]
         guard version >= 18 || petGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的宠物写真美化需要配方版本 18，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireFacialZonalVersion() throws {
         let facialZonalGroups = [adjustments.facialZonal,
                                  automatic?.baseline.facialZonal,
                                  automatic?.referenceSettings.facialZonal]
         guard version >= 17 || facialZonalGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的面部五区精修需要配方版本 17，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireBodySkinVersion() throws {
         let bodySkinGroups = [adjustments.bodySkin,
                               automatic?.baseline.bodySkin,
                               automatic?.referenceSettings.bodySkin]
         guard version >= 16 || bodySkinGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的身体与手部美肤需要配方版本 16，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requirePortraitVersion() throws {
         let portraitSettings = [adjustments.portrait,
                                 automatic?.baseline.portrait,
                                 automatic?.referenceSettings.portrait]
         guard version >= 10 || portraitSettings.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的人像修复需要配方版本 10，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireReferenceColorVersion() throws {
         let referenceColors = [adjustments.referenceColor,
                                automatic?.baseline.referenceColor,
                                automatic?.referenceSettings.referenceColor]
         guard version >= 10 || referenceColors.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("参考图追色需要配方版本 10，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireColorToolsVersion() throws {
         let colorToolGroups = [adjustments.colorTools,
                                automatic?.baseline.colorTools,
                                automatic?.referenceSettings.colorTools]
         guard version >= 11 || colorToolGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("曲线/HSL/颜色分级需要配方版本 11，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireLensEffectsVersion() throws {
         let lensEffectGroups = [adjustments.lensEffects,
                                 automatic?.baseline.lensEffects,
                                 automatic?.referenceSettings.lensEffects]
         guard version >= 11 || lensEffectGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("暗角/横向色差需要配方版本 11，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireLiquifyVersion() throws {
         let liquifyGroups = [adjustments.liquify,
                              automatic?.baseline.liquify,
                              automatic?.referenceSettings.liquify]
         guard version >= 11 || liquifyGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的液化/美型需要配方版本 11，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireCertificatePhotoVersion() throws {
         let certificateGroups = [adjustments.certificatePhoto,
                                  automatic?.baseline.certificatePhoto,
                                  automatic?.referenceSettings.certificatePhoto]
         guard version >= 12 || certificateGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("证件照/换背景需要配方版本 12，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireRepairBrushVersion() throws {
         let repairGroups = [adjustments.repairBrush,
                             automatic?.baseline.repairBrush,
                             automatic?.referenceSettings.repairBrush]
         guard version >= 12 || repairGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("手动修复/仿制笔迹需要配方版本 12，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireAdvancedMakeupVersion() throws {
         let makeupGroups = [adjustments.makeup,
                             automatic?.baseline.makeup,
                             automatic?.referenceSettings.makeup]
         guard version >= 14 || makeupGroups.allSatisfy({ $0 == nil || !$0!.requiresVersion14 }) else {
             throw AtelierError.invalidConfiguration("眼线/睫毛/美瞳/眼神光/高光修容等增强妆容需要配方版本 14，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireClothingVersion() throws {
         let clothingGroups = [adjustments.clothing,
                               automatic?.baseline.clothing,
                               automatic?.referenceSettings.clothing]
         guard version >= 15 || clothingGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的衣物平整与祛皱需要配方版本 15，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireBackdropVersion() throws {
         let backdropGroups = [adjustments.backdrop,
                               automatic?.baseline.backdrop,
                               automatic?.referenceSettings.backdrop]
         guard version >= 14 || backdropGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的影棚背景修复需要配方版本 14，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireMakeupVersion() throws {
+        let makeupGroups = [adjustments.makeup,
+                            automatic?.baseline.makeup,
+                            automatic?.referenceSettings.makeup]
         guard version >= 13 || makeupGroups.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的妆容需要配方版本 13，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireExportVersion() throws {
         let exportSettings = self.export
         let usesExtendedExport = exportSettings.requiresVersion10Recipe
         guard version >= 10 || !usesExtendedExport else {
@@ -3144,31 +3316,57 @@ public struct Recipe: Codable, Equatable {
         guard version >= 12 || !exportSettings.requiresVersion12Recipe else {
             throw AtelierError.invalidConfiguration("客户交付页导出需要配方版本 12，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireSceneIntentVersion() throws {
         guard version >= 4 || automatic?.sceneIntent == nil else {
             throw AtelierError.invalidConfiguration("显式场景意图需要配方版本 4，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireTonalCurveVersion() throws {
         let curves = [adjustments.tonalCurve, automatic?.baseline.tonalCurve,
                       automatic?.referenceSettings.tonalCurve]
         guard version >= 5 || curves.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("非中性的亮度分区曲线需要配方版本 5，不能静默降级。")
         }
-        let maskGroups = [adjustments.masks, automatic?.baseline.masks ?? [],
-                          automatic?.referenceSettings.masks ?? []]
-        let effects = [adjustments.creativeEffects, automatic?.baseline.creativeEffects,
-                       automatic?.referenceSettings.creativeEffects]
+    }
+
+    @inline(never)
+    private func requireAdaptiveLUTVersion() throws {
         let adaptations = [adjustments.adaptiveLUT, automatic?.baseline.adaptiveLUT,
                            automatic?.referenceSettings.adaptiveLUT]
         guard version >= 9 || adaptations.allSatisfy({ $0 == nil || $0?.enabled == false }) else {
             throw AtelierError.invalidConfiguration("逐图 LUT 适配需要配方版本 9，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireCreativeEffectsVersion() throws {
+        let effects = [adjustments.creativeEffects, automatic?.baseline.creativeEffects,
+                       automatic?.referenceSettings.creativeEffects]
         guard version >= 8 || effects.allSatisfy({ $0 == nil || $0!.isNeutral }) else {
             throw AtelierError.invalidConfiguration("辉光、暗角与颗粒需要配方版本 8，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireMaskDetailAdaptationVersion() throws {
+        let maskGroups = [adjustments.masks, automatic?.baseline.masks ?? [],
+                          automatic?.referenceSettings.masks ?? []]
         guard version >= 7 || maskGroups.joined().allSatisfy({
             $0.detailAdaptation == nil && ($0.detail?.noiseReduction ?? 0) == 0 && ($0.detail?.detailRecovery ?? 0) == 0
         }) else {
             throw AtelierError.invalidConfiguration("逐图细节适配、降噪与纹理增强需要配方版本 7，不能静默降级。")
         }
+    }
+
+    @inline(never)
+    private func requireMaskContentSelectionVersion() throws {
+        let maskGroups = [adjustments.masks, automatic?.baseline.masks ?? [],
+                          automatic?.referenceSettings.masks ?? []]
         guard version >= 6 || maskGroups.joined().allSatisfy({
             $0.contentSelection == nil && ($0.detail?.isNeutral ?? true)
         }) else {
