@@ -186,6 +186,48 @@ public enum MakeupEngine {
         .cacheIntermediates: false
     ])
 
+    // MARK: - Light-response shading kernel
+
+    /// R9 (2026-11-30): face highlight and contour are D&B, not paint. The
+    /// highlight lifts toward the photo's own lit-skin hue with whatever
+    /// headroom the pixel has left; the contour burns through the photo's
+    /// shadow-skin ratio. Outside the guide the pixel is returned untouched,
+    /// and inside, only the lower bound is guarded, so a legal HDR highlight
+    /// above 1.0 is never pressed back to 1.0.
+    private static let lightShadingKernelSource = """
+    kernel vec4 makeupLightShadingKernel(
+        sampler src,
+        sampler guide,
+        vec4 params,        // x: strength; y: 1 = highlight, 0 = contour
+        vec4 highlightTone, // rgb: the photo's own lit-skin colour
+        vec4 shadowTone     // rgb: the photo's shadow/lit per-channel ratio
+    ) {
+        vec4 c = sample(src, samplerCoord(src));
+        vec4 g = sample(guide, samplerCoord(guide));
+        vec3 col = c.rgb;
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+        float w = g.r * params.x;
+        if (w <= 0.001) { return c; }
+
+        if (params.y > 0.5) {
+            float hlLum = max(0.05, dot(highlightTone.rgb, LUMA));
+            vec3 hlHue = highlightTone.rgb / hlLum;
+            float lum = dot(col, LUMA);
+            float headroom = clamp(1.0 - lum, 0.0, 1.0);
+            col += hlHue * (w * 0.22) * (0.35 + 0.65 * headroom);
+        } else {
+            vec3 shHue = mix(vec3(1.0), shadowTone.rgb, 0.85);
+            col *= (1.0 - w * 0.35) * shHue;
+        }
+        return vec4(max(col, vec3(0.0)), c.a);
+    }
+    """
+
+    private static let lightShadingKernel: CIColorKernel? = {
+        CIColorKernel(source: lightShadingKernelSource)
+    }()
+
     /// Applies make-up to all detected/provided faces.
     ///
     /// - Parameters:
@@ -213,6 +255,10 @@ public enum MakeupEngine {
             throw AtelierError.invalidConfiguration(
                 "人脸语义蒙版为空（地标缺失或置信度不足），妆容未应用（不静默改图）。")
         }
+
+        // One light reading for the whole frame drives the highlight/contour
+        // sides and the synthetic catchlight's fallback position.
+        let lighting = FacialLightResponse.primarySample(for: usableFaces, in: image)
 
         var output = image
         // Lips: use the colour-gated semantic matte, fall back to the landmark
@@ -284,31 +330,42 @@ public enum MakeupEngine {
             output = try tint(output, mask: mask, color: settings.irisColor,
                               intensity: settings.irisIntensity, luminanceScale: 1.15)
         }
-        // Catchlight (P1-F): specular micro-brightening in the pupil
+        // Catchlight (P1-F): enhance the pupil's existing specular highlight in
+        // place. Only when the photo carries no highlight but does carry a clear
+        // light direction is one synthesized — and then on the lit side. No
+        // evidence means no sticker.
         if settings.catchlightIntensity > 0 {
-            let mask = try extendedGeometricMask(faces: usableFaces, extent: extent, kind: .catchlight)
-            output = try tint(output, mask: mask, color: SRGBColor(red: 1.0, green: 1.0, blue: 1.0),
-                              intensity: settings.catchlightIntensity, luminanceScale: 2.2)
+            let analyses = EyeTeethRefinementEngine.analyzeCatchlight(
+                to: output, faces: usableFaces, extent: extent, context: coverageContext)
+            if let mask = try catchlightMask(image: output, faces: usableFaces,
+                                             analyses: analyses, extent: extent) {
+                output = try tint(output, mask: mask, color: SRGBColor(red: 1.0, green: 1.0, blue: 1.0),
+                                  intensity: settings.catchlightIntensity, luminanceScale: 2.2)
+            }
         }
-        // Face Highlight (P1-F): T-zone and cheek high-point diffuse glow, clipped to skin
+        // Face Highlight (P1-F): T-zone and cheek high points, clipped to skin.
+        // The cheek high point sits on the side the light reaches.
         if settings.highlightIntensity > 0 {
-            var mask = try extendedGeometricMask(faces: usableFaces, extent: extent, kind: .highlight)
+            var mask = try extendedGeometricMask(faces: usableFaces, extent: extent, kind: .highlight,
+                                                 lightX: lighting.lightX)
             if isUsableMask(semantic.skin), let skin = semantic.skin {
                 mask = try multiplyMasks(mask, skin, extent: extent)
             }
-            output = try tint(output, mask: mask, color: SRGBColor(red: 1.0, green: 0.98, blue: 0.94),
-                              intensity: settings.highlightIntensity, luminanceScale: 1.35)
+            output = try lightShading(output, mask: mask, strength: settings.highlightIntensity,
+                                      isHighlight: true, lighting: lighting)
         }
-        // Face Contour (P1-F): jawline and cheek hollow shading, clipped to skin
+        // Face Contour (P1-F): jawline and cheek hollows, clipped to skin.
+        // The hollow sits on the side away from the light.
         if settings.contourIntensity > 0 {
-            var mask = try extendedGeometricMask(faces: usableFaces, extent: extent, kind: .contour)
+            var mask = try extendedGeometricMask(faces: usableFaces, extent: extent, kind: .contour,
+                                                 lightX: lighting.lightX)
             let faceRegion = try ellipseMask(faces: usableFaces, extent: extent, kind: .faceRegion, radiusScale: 1.0)
             mask = try multiplyMasks(mask, faceRegion, extent: extent)
             if isUsableMask(semantic.skin), let skin = semantic.skin {
                 mask = try multiplyMasks(mask, skin, extent: extent)
             }
-            output = try tint(output, mask: mask, color: SRGBColor(red: 0.42, green: 0.34, blue: 0.28),
-                              intensity: settings.contourIntensity, luminanceScale: 0.65)
+            output = try lightShading(output, mask: mask, strength: settings.contourIntensity,
+                                      isHighlight: false, lighting: lighting)
         }
         return output.cropped(to: extent)
     }
@@ -389,6 +446,147 @@ public enum MakeupEngine {
             throw AtelierError.invalidConfiguration("妆容混合无法生成输出。")
         }
         return output.cropped(to: extent)
+    }
+
+    /// Applies the photo-light highlight/contour kernel through a feathered guide.
+    static func lightShading(_ image: CIImage, mask: CIImage, strength: Double,
+                             isHighlight: Bool, lighting: FaceLightSample) throws -> CIImage {
+        let extent = try validExtent(of: image)
+        guard let kernel = lightShadingKernel else {
+            throw AtelierError.invalidConfiguration("妆容光影内核不可用。")
+        }
+        let params = CIVector(x: CGFloat(strength), y: isHighlight ? 1 : 0, z: 0, w: 0)
+        guard let shaded = kernel.apply(
+            extent: extent,
+            roiCallback: { _, rect in rect },
+            arguments: [image, mask, params,
+                        lighting.highlightToneVector, lighting.shadowToneVector]
+        ) else {
+            throw AtelierError.invalidConfiguration("妆容光影无法生成输出。")
+        }
+        return shaded.cropped(to: extent)
+    }
+
+    /// Builds the catchlight guide from the photo's own evidence:
+    /// * an existing iris highlight is enhanced where it already is;
+    /// * otherwise a highlight is placed on the lit side when the light
+    ///   direction is clear;
+    /// * otherwise the eye gets no coverage at all (no invented white dot).
+    ///
+    /// The analysis service answers *whether* a highlight exists; its reported
+    /// centroid is re-measured here from the pixels, so the enhancement lands
+    /// on the actual specular spot.
+    static func catchlightMask(image: CIImage,
+                               faces: [FaceLandmarkSet],
+                               analyses: [EyeTeethRefinementEngine.CatchlightAnalysis],
+                               extent: CGRect) throws -> CIImage? {
+        let scale = min(1, CGFloat(maskRasterDimension) / max(extent.width, extent.height))
+        let width = max(8, Int((extent.width * scale).rounded()))
+        let height = max(8, Int((extent.height * scale).rounded()))
+        var coverage = [Float](repeating: 0, count: width * height)
+
+        for (index, face) in faces.enumerated() {
+            let analysis = index < analyses.count ? analyses[index] : nil
+            let eyes: [(points: [CGPoint], pupil: CGPoint?,
+                        eye: EyeTeethRefinementEngine.CatchlightAnalysis.Eye?)] = [
+                (face.leftEye, face.leftPupil, analysis?.leftEye),
+                (face.rightEye, face.rightPupil, analysis?.rightEye)
+            ]
+            for (points, pupil, eye) in eyes {
+                let finite = points.filter { $0.x.isFinite && $0.y.isFinite }
+                guard finite.count >= 3, let eyeBox = unionBox(finite),
+                      let eye = eye else { continue }
+                let eyeW = Double(eyeBox.width)
+                let eyeH = Double(eyeBox.height)
+                let p = pupil.map { (Double($0.x), Double($0.y)) }
+                    ?? (Double(eyeBox.midX), Double(eyeBox.midY))
+                let centerX: Double
+                let centerY: Double
+                if eye.existingHighlight != nil {
+                    let irisRadius = max(3, (eyeBox.width * extent.width) * 0.22)
+                    let pupilPixel = CGPoint(x: p.0 * extent.width, y: p.1 * extent.height)
+                    if let measured = highlightCentroid(image: image, center: pupilPixel,
+                                                        radius: irisRadius * 1.15,
+                                                        extent: extent) {
+                        centerX = Double(measured.x / extent.width)
+                        centerY = Double(measured.y / extent.height)
+                    } else {
+                        centerX = p.0
+                        centerY = p.1
+                    }
+                } else if eye.hasDirection {
+                    centerX = p.0 + eye.lightOffsetX * 0.06 * eyeW
+                    centerY = p.1 + eye.lightOffsetY * 0.08 * eyeH
+                } else {
+                    continue
+                }
+                fillEllipse(&coverage, width: width, height: height,
+                            centerX: centerX, centerY: centerY,
+                            radiusX: max(0.002, 0.06 * eyeW),
+                            radiusY: max(0.002, 0.08 * eyeH))
+            }
+        }
+        guard coverage.contains(where: { $0 > 0 }) else { return nil }
+
+        var mask = try rasterCoverage(coverage, width: width, height: height, extent: extent,
+                                      featherFraction: 0.003)
+        var eyePolygons: [[CGPoint]] = []
+        for face in faces {
+            if let left = polygonPoints(face.leftEye) { eyePolygons.append(left) }
+            if let right = polygonPoints(face.rightEye) { eyePolygons.append(right) }
+        }
+        if !eyePolygons.isEmpty {
+            let eyeMatte = try polygonCoverageMask(include: eyePolygons, exclude: [], extent: extent)
+            mask = try multiplyMasks(mask, eyeMatte, extent: extent)
+        }
+        return mask
+    }
+
+    /// Centroid (image pixels) of the pixels brighter than `mean + 0.14` in a
+    /// square around `center`, used to place an in-place catchlight enhancement.
+    static func highlightCentroid(image: CIImage, center: CGPoint, radius: CGFloat,
+                                  extent: CGRect) -> CGPoint? {
+        var rect = CGRect(x: center.x - radius, y: center.y - radius,
+                          width: radius * 2, height: radius * 2)
+        rect = rect.intersection(extent)
+        guard rect.width >= 1, rect.height >= 1 else { return nil }
+        let width = max(1, Int(rect.width.rounded()))
+        let height = max(1, Int(rect.height.rounded()))
+        guard width * height <= 262_144 else { return nil }
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        coverageContext.render(image, toBitmap: &buffer, rowBytes: width * 4,
+                               bounds: rect, format: .RGBA8, colorSpace: sRGB)
+        var luminances = [Double](repeating: 0, count: width * height)
+        var total = 0.0
+        for index in 0..<(width * height) {
+            let r = Double(buffer[index * 4]) / 255
+            let g = Double(buffer[index * 4 + 1]) / 255
+            let b = Double(buffer[index * 4 + 2]) / 255
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            luminances[index] = lum
+            total += lum
+        }
+        let mean = total / Double(width * height)
+        let peak = luminances.max() ?? 0
+        // A specular spot must stand out from the region average; the
+        // threshold tightens with the contrast so bright skin alone is not
+        // mistaken for the highlight.
+        guard peak - mean > 0.14, peak > 0.25 else { return nil }
+        // A specular spot sits at the very top of the region's range; the fixed
+        // margin keeps bright skin near the peak from dragging the centroid away.
+        let threshold = max(mean + 0.14, peak - 0.10)
+        var sumX = 0.0
+        var sumY = 0.0
+        var count = 0
+        for index in luminances.indices where luminances[index] > threshold {
+            sumX += Double(index % width)
+            sumY += Double(rect.maxY - CGFloat(index / width) - 0.5)
+            count += 1
+        }
+        guard count > 0 else { return nil }
+        return CGPoint(x: rect.minX + sumX / Double(count),
+                       y: sumY / Double(count))
     }
 
     static func multiplyMasks(_ first: CIImage, _ second: CIImage, extent: CGRect) throws -> CIImage {
@@ -472,8 +670,13 @@ public enum MakeupEngine {
 
     /// Builds feathered geometric masks for eye enhancements (eyeliner, eyelash, iris, catchlight)
     /// and facial sculpting (highlight, contour).
+    ///
+    /// `lightX` (-1 left .. +1 right) attenuates the cheek high point on the
+    /// shadow side and the cheek hollow on the lit side, so the sculpting sits
+    /// on the side the photo's light actually reaches.
     static func extendedGeometricMask(faces: [FaceLandmarkSet], extent: CGRect,
-                                      kind: ExtendedGeometricKind) throws -> CIImage {
+                                      kind: ExtendedGeometricKind,
+                                      lightX: Double = 0) throws -> CIImage {
         let scale = min(1, CGFloat(maskRasterDimension) / max(extent.width, extent.height))
         let width = max(8, Int((extent.width * scale).rounded()))
         let height = max(8, Int((extent.height * scale).rounded()))
@@ -554,19 +757,25 @@ public enum MakeupEngine {
                             radiusX: 0.04 * faceWidth, radiusY: 0.12 * faceHeight)
                 // Cheek high points
                 for side in [-1.0, 1.0] {
+                    let cheekX = midX + side * 0.24 * faceWidth
                     fillEllipse(&coverage, width: width, height: height,
-                                centerX: midX + side * 0.24 * faceWidth,
+                                centerX: cheekX,
                                 centerY: midY + 0.06 * faceHeight,
-                                radiusX: 0.07 * faceWidth, radiusY: 0.05 * faceHeight)
+                                radiusX: 0.07 * faceWidth, radiusY: 0.05 * faceHeight,
+                                weight: litSideWeight(x: cheekX, centerX: midX,
+                                                      halfWidth: faceWidth * 0.5, lightX: lightX))
                 }
 
             case .contour:
                 // Lower jawline & cheek hollows
                 for side in [-1.0, 1.0] {
+                    let hollowX = midX + side * 0.38 * faceWidth
                     fillEllipse(&coverage, width: width, height: height,
-                                centerX: midX + side * 0.38 * faceWidth,
+                                centerX: hollowX,
                                 centerY: midY - 0.18 * faceHeight,
-                                radiusX: 0.12 * faceWidth, radiusY: 0.16 * faceHeight)
+                                radiusX: 0.12 * faceWidth, radiusY: 0.16 * faceHeight,
+                                weight: shadowSideWeight(x: hollowX, centerX: midX,
+                                                         halfWidth: faceWidth * 0.5, lightX: lightX))
                 }
                 // Chin bottom
                 fillEllipse(&coverage, width: width, height: height,
@@ -678,8 +887,10 @@ public enum MakeupEngine {
 
     private static func fillEllipse(_ coverage: inout [Float], width: Int, height: Int,
                                     centerX: Double, centerY: Double,
-                                    radiusX: Double, radiusY: Double) {
-        guard radiusX.isFinite, radiusY.isFinite, radiusX > 0, radiusY > 0 else { return }
+                                    radiusX: Double, radiusY: Double,
+                                    weight: Double = 1) {
+        guard radiusX.isFinite, radiusY.isFinite, radiusX > 0, radiusY > 0,
+              weight.isFinite, weight > 0 else { return }
         let minColumn = max(0, Int(((centerX - radiusX) * Double(width)).rounded(.down)))
         let maxColumn = min(width - 1, Int(((centerX + radiusX) * Double(width)).rounded(.up)))
         let minRow = max(0, Int(((1 - centerY - radiusY) * Double(height)).rounded(.down)))
@@ -692,7 +903,9 @@ public enum MakeupEngine {
                 let dx = (x - centerX) / radiusX
                 let dy = (y - centerY) / radiusY
                 if dx * dx + dy * dy <= 1 {
-                    coverage[row * width + column] = 1
+                    let index = row * width + column
+                    let value = Float(min(1, max(0, weight)))
+                    if value > coverage[index] { coverage[index] = value }
                 }
             }
         }
@@ -800,6 +1013,30 @@ public enum MakeupEngine {
             total += max(0, min(1, pixels[index * 4]))
         }
         return total / Float(max(1, width * height)) > 0.0005
+    }
+
+    // MARK: - Light-side weights
+
+    /// 1 on the lit side, 0.30 on the shadow side.
+    static func litSideWeight(x: Double, centerX: Double, halfWidth: Double,
+                              lightX: Double) -> Double {
+        guard abs(lightX) > 0.12, halfWidth > 1e-6 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * (lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = min(1.0, abs(lightX) / 0.6)
+        return 1.0 - 0.70 * (1 - litPosition) * strength
+    }
+
+    /// 1 on the shadow side, 0.45 on the lit side.
+    static func shadowSideWeight(x: Double, centerX: Double, halfWidth: Double,
+                                 lightX: Double) -> Double {
+        guard abs(lightX) > 0.12, halfWidth > 1e-6 else { return 1 }
+        let rel = (x - centerX) / halfWidth
+        let lit = rel * (lightX > 0 ? 1 : -1)
+        let litPosition = min(1, max(0, lit * 2.0 + 0.5))
+        let strength = min(1.0, abs(lightX) / 0.6)
+        return 1.0 - 0.55 * litPosition * strength
     }
 
     // MARK: - Colour helpers

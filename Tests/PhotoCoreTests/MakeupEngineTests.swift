@@ -559,6 +559,175 @@ final class MakeupEngineTests: XCTestCase {
         XCTAssertEqual(PhotoEngine.requiredRecipeVersion(adjustments: adjNeutral, automatic: nil), 9)
     }
 
+    // MARK: - R9 Light-Response
+
+    private static let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+
+    private static let r9Context = CIContext(options: [
+        .workingColorSpace: linearSpace,
+        .outputColorSpace: linearSpace,
+        .workingFormat: CIFormat.RGBAf,
+        .cacheIntermediates: false
+    ])
+
+    private func renderPixelFloatAt(_ image: CIImage, x: Int, y: Int) -> [Float] {
+        var values = [Float](repeating: 0, count: 4)
+        values.withUnsafeMutableBytes { buffer in
+            Self.r9Context.render(image, toBitmap: buffer.baseAddress!,
+                                  rowBytes: 4 * MemoryLayout<Float>.stride,
+                                  bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                                  format: .RGBAf, colorSpace: Self.linearSpace)
+        }
+        return values
+    }
+
+    /// Skin split at the face midline: one half lit, the other half in shade.
+    private func splitLitFace(leftBright: Bool) -> CIImage {
+        makeImage(width: 256, height: 256) { column, _ in
+            let x = (Double(column) + 0.5) / 256
+            let lit: RGBA = (0.72, 0.55, 0.44, 1)
+            let shade: RGBA = (0.38, 0.29, 0.24, 1)
+            if leftBright { return x < 0.5 ? lit : shade }
+            return x < 0.5 ? shade : lit
+        }
+    }
+
+    func testMakeupHighlightAndContourFollowPhotoLightDirection() throws {
+        let face = faceLandmarks()
+        // Cheek high points at midX ± 0.24·w, y = midY + 0.06·h.
+        let leftCheekX = Int((0.5 - 0.24 * 0.60) * 256)
+        let rightCheekX = Int((0.5 + 0.24 * 0.60) * 256)
+        let cheekY = Int((0.5 + 0.06 * 0.72) * 256)
+        // Cheek hollows at midX ± 0.38·w, y = midY − 0.18·h.
+        let leftHollowX = Int((0.5 - 0.38 * 0.60) * 256)
+        let rightHollowX = Int((0.5 + 0.38 * 0.60) * 256)
+        let hollowY = Int((0.5 - 0.18 * 0.72) * 256)
+
+        for leftBright in [true, false] {
+            let source = splitLitFace(leftBright: leftBright)
+            let highlight = try MakeupEngine.apply(
+                to: source, faces: [face], settings: MakeupSettings(highlightIntensity: 0.9))
+            let leftGain = luminance(renderPixel(highlight, x: leftCheekX, y: cheekY))
+                - luminance(renderPixel(source, x: leftCheekX, y: cheekY))
+            let rightGain = luminance(renderPixel(highlight, x: rightCheekX, y: cheekY))
+                - luminance(renderPixel(source, x: rightCheekX, y: cheekY))
+            if leftBright {
+                XCTAssertGreaterThan(leftGain, rightGain,
+                                     "左光时受光侧（左）颊部高光应更强")
+            } else {
+                XCTAssertGreaterThan(rightGain, leftGain,
+                                     "右光时受光侧（右）颊部高光应更强")
+            }
+
+            let contour = try MakeupEngine.apply(
+                to: source, faces: [face], settings: MakeupSettings(contourIntensity: 0.9))
+            let leftBefore = luminance(renderPixel(source, x: leftHollowX, y: hollowY))
+            let rightBefore = luminance(renderPixel(source, x: rightHollowX, y: hollowY))
+            let leftDrop = leftBefore - luminance(renderPixel(contour, x: leftHollowX, y: hollowY))
+            let rightDrop = rightBefore - luminance(renderPixel(contour, x: rightHollowX, y: hollowY))
+            // Compare relative darkening: the shadow side is darker to begin with,
+            // so its absolute drop is naturally smaller.
+            if leftBright {
+                XCTAssertGreaterThan(rightDrop / rightBefore, leftDrop / leftBefore,
+                                     "左光时背光侧（右）颊部修容应更深")
+            } else {
+                XCTAssertGreaterThan(leftDrop / leftBefore, rightDrop / rightBefore,
+                                     "右光时背光侧（左）颊部修容应更深")
+            }
+        }
+    }
+
+    func testMakeupHighlightAndContourDoNotClipHDRHighlights() throws {
+        let hdr = makeImage(width: 256, height: 256) { _, _ in (1.40, 1.40, 1.40, 1) }
+        let face = faceLandmarks()
+        let lighting = FacialLightResponse.sample(for: face, in: hdr)
+
+        let highlightMask = try MakeupEngine.extendedGeometricMask(
+            faces: [face], extent: hdr.extent, kind: .highlight)
+        let highlighted = try MakeupEngine.lightShading(
+            hdr, mask: highlightMask, strength: 0.9, isHighlight: true, lighting: lighting)
+        // Forehead centre of the highlight mask.
+        let forehead = renderPixelFloatAt(highlighted, x: 128, y: 185)
+        XCTAssertGreaterThan(Double(forehead[0]), 1.40 + 1e-4,
+                             "引导区内的 HDR 高光应被提亮而非削顶")
+        XCTAssertLessThan(Double(forehead[0]), 2.0, "提亮幅度应受余量约束")
+        let corner = renderPixelFloatAt(highlighted, x: 8, y: 8)
+        XCTAssertEqual(Double(corner[0]), 1.40, accuracy: 1e-4, "引导区外必须逐位不变")
+
+        let contourMask = try MakeupEngine.extendedGeometricMask(
+            faces: [face], extent: hdr.extent, kind: .contour)
+        let contoured = try MakeupEngine.lightShading(
+            hdr, mask: contourMask, strength: 0.35, isHighlight: false, lighting: lighting)
+        // Jawline-side contour point (x 80, y 90).
+        let jaw = renderPixelFloatAt(contoured, x: 80, y: 90)
+        XCTAssertLessThan(Double(jaw[0]), 1.40, "引导区内的修容应压暗")
+        XCTAssertGreaterThan(Double(jaw[0]), 1.10, "修容不得把合法 HDR 高光硬压回 1.0 以下")
+    }
+
+    /// Two large dark eyes on skin; optionally a specular spot left of the left pupil.
+    private func catchlightFace(withHighlight: Bool) -> (CIImage, FaceLandmarkSet) {
+        let image = makeImage(width: 256, height: 256) { column, row in
+            let x = (Double(column) + 0.5) / 256
+            let y = 1 - (Double(row) + 0.5) / 256
+            func inEye(_ centerX: Double) -> Bool {
+                let dx = (x - centerX) / 0.10
+                let dy = (y - 0.55) / 0.035
+                return dx * dx + dy * dy <= 1
+            }
+            if inEye(0.42) || inEye(0.58) {
+                if withHighlight {
+                    let dx = (x - 0.39) / 0.012
+                    let dy = (y - 0.552) / 0.012
+                    if dx * dx + dy * dy <= 1 { return (1.0, 1.0, 1.0, 1) }
+                }
+                return (0.06, 0.05, 0.05, 1)
+            }
+            return (0.68, 0.52, 0.42, 1)
+        }
+        var face = faceLandmarks()
+        face.boundingBox = CGRect(x: 0.20, y: 0.15, width: 0.60, height: 0.75)
+        face.leftEye = ellipsePoints(center: CGPoint(x: 0.42, y: 0.55), rx: 0.10, ry: 0.035)
+        face.rightEye = ellipsePoints(center: CGPoint(x: 0.58, y: 0.55), rx: 0.10, ry: 0.035)
+        face.leftPupil = CGPoint(x: 0.42, y: 0.55)
+        face.rightPupil = CGPoint(x: 0.58, y: 0.55)
+        return (image, face)
+    }
+
+    func testMakeupCatchlightEnhancesExistingHighlightWithoutDoubling() throws {
+        let (source, face) = catchlightFace(withHighlight: true)
+        let settings = MakeupSettings(catchlightIntensity: 1.0)
+        let output = try MakeupEngine.apply(to: source, faces: [face], settings: settings)
+
+        // The real specular spot is enhanced in place.
+        let spotX = Int(0.39 * 256), spotY = Int(0.552 * 256)
+        let spotBefore = luminance(renderPixel(source, x: spotX, y: spotY))
+        let spotAfter = luminance(renderPixel(output, x: spotX, y: spotY))
+        XCTAssertGreaterThan(spotAfter, spotBefore + 0.01, "已有眼神光应被原地增强")
+
+        // The old hard-coded offset (pupil + 0.05·eyeW) must NOT become a second spot.
+        let offsetX = Int((0.42 + 0.05 * 0.20) * 256), offsetY = Int((0.55 + 0.08 * 0.07) * 256)
+        let offsetBefore = luminance(renderPixel(source, x: offsetX, y: offsetY))
+        let offsetAfter = luminance(renderPixel(output, x: offsetX, y: offsetY))
+        XCTAssertLessThan(abs(offsetAfter - offsetBefore), 0.01,
+                          "已有高光时不得在旧偏移位置另造第二颗眼神光")
+
+        let farX = Int(0.46 * 256)
+        let farBefore = luminance(renderPixel(source, x: farX, y: spotY))
+        let farAfter = luminance(renderPixel(output, x: farX, y: spotY))
+        XCTAssertLessThan(abs(farAfter - farBefore), 0.02,
+                          "眼神光不应扩散到瞳孔另一侧")
+    }
+
+    func testMakeupCatchlightSkipsBlindWhiteDotWhenNoLightEvidence() throws {
+        // Uniform skin: no existing iris highlight and no usable light direction.
+        let source = makeImage(width: 256, height: 256) { _, _ in (0.68, 0.52, 0.42, 1) }
+        let (_, face) = catchlightFace(withHighlight: false)
+        let settings = MakeupSettings(catchlightIntensity: 1.0)
+        let output = try MakeupEngine.apply(to: source, faces: [face], settings: settings)
+        XCTAssertEqual(maximumDifference(render(source), render(output)), 0,
+                       "无高光证据时不得无中生有涂白点")
+    }
+
     func testBackwardCompatibilityOfDecodedJSON() throws {
         // Legacy v13 JSON with only lip and brow
         let legacyJSON = """
