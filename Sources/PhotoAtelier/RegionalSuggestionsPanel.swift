@@ -13,17 +13,17 @@ struct RegionalSuggestionsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("局部光线建议", systemImage: "viewfinder")
-                .font(.system(size: 11, weight: .medium))
+                .font(.atelier(.body, weight: .medium))
 
             Text("建议根据当前照片的位置与亮度范围生成，描述的是候选区域，不代表识别出了具体物体。请先查看依据与注意事项，再确认是否建立蒙版。")
-                .font(.system(size: 9))
+                .font(.atelier(.caption))
                 .foregroundColor(AtelierPalette.muted)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
 
             if model.regionalSuggestions.isEmpty {
                 Text("完成照片分析后，有依据的局部光线建议会显示在这里。")
-                    .font(.system(size: 10))
+                    .font(.atelier(.label))
                     .foregroundColor(AtelierPalette.muted)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -42,7 +42,7 @@ struct RegionalSuggestionsPanel: View {
             }
 
             Text("采用后，蒙版会加入当前配方，并供所选文件夹的批处理共用。照片构图不同，请逐张复核蒙版范围。")
-                .font(.system(size: 9))
+                .font(.atelier(.caption))
                 .foregroundColor(AtelierPalette.muted)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -50,7 +50,7 @@ struct RegionalSuggestionsPanel: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AtelierPalette.raised.opacity(0.5))
-        .cornerRadius(6)
+        .cornerRadius(AtelierRadius.medium)
     }
 }
 
@@ -62,24 +62,21 @@ private struct RegionalSuggestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(suggestion.title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.atelier(.label, weight: .medium))
                 .foregroundColor(AtelierPalette.accent)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(suggestion.evidence)
-                .font(.system(size: 9))
+                .font(.atelier(.caption))
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(suggestion.caution)
-                .font(.system(size: 9))
-                .foregroundColor(AtelierPalette.muted)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
+                .hintText()
 
             Button(action: apply) {
                 Label("建立可编辑蒙版", systemImage: "plus.viewfinder")
-                    .font(.system(size: 9))
+                    .font(.atelier(.caption))
             }
             .buttonStyle(.plain)
             .foregroundColor(AtelierPalette.accent)
@@ -88,6 +85,6 @@ private struct RegionalSuggestionCard: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AtelierPalette.panel.opacity(0.75))
-        .cornerRadius(5)
+        .cornerRadius(AtelierRadius.medium)
     }
 }

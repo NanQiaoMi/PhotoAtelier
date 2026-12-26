@@ -11,10 +11,10 @@ struct AdaptiveLUTPanel: View {
                     var value = model.adjustments.adaptiveLUT ?? AdaptiveLUTSettings()
                     value.enabled = enabled; model.adjustments.adaptiveLUT = value
                 }))
-                .toggleStyle(.switch).controlSize(.mini).font(.system(size: 11))
+                .toggleStyle(.switch).controlSize(.mini).font(.atelier(.body))
             if model.adjustments.adaptiveLUT?.enabled == true {
                 Text("强度是上限。分别测量人脸皮肤候选、亮暗层次和颜色变化，试渲染后选择符合当前保护的组合；原片冷暖与手动参数保持你的意图。")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
                 AdjustmentSlider(title: "局部颜色约束", value: binding(\.colorProtection), range: 0...1, percent: true)
                 AdjustmentSlider(title: "面部颜色约束", value: binding(\.skinProtection), range: 0...1, percent: true)
                 AdjustmentSlider(title: "局部影调约束", value: binding(\.toneProtection), range: 0...1, percent: true)
@@ -22,10 +22,10 @@ struct AdaptiveLUTPanel: View {
                     set: { enabled in
                         var value = model.adjustments.adaptiveLUT ?? AdaptiveLUTSettings()
                         value.preserveSourceMonochrome = enabled; model.adjustments.adaptiveLUT = value
-                    })).font(.system(size: 10)).toggleStyle(.checkbox)
+                    })).font(.atelier(.label)).toggleStyle(.checkbox)
                 if !model.lutSpaceConfirmed {
                     Text("此 LUT 的空间尚未确认，请依作者说明选择并确认；逐图适配暂停。")
-                        .font(.system(size: 10)).foregroundColor(.orange)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
                 }
             }
             if let source = model.selectedOption?.provenance {
@@ -34,8 +34,8 @@ struct AdaptiveLUTPanel: View {
                         Text("\(source.author) · \(source.license)")
                         Text("第三方手调近似，非原厂 LUT，也不保证复现相机机内色彩。输入／输出均为正常 sRGB；RAW 已在解码后进入工作空间。")
                         if let url = URL(string: source.sourceURL) { Link("查看固定版本源码与许可", destination: url) }
-                    }.font(.system(size: 9)).padding(.top, 6)
-                }.font(.system(size: 10))
+                    }.font(.atelier(.caption)).padding(.top, 6)
+                }.font(.atelier(.label))
             }
             if let report = model.previewReport.lutAdaptation {
                 DisclosureGroup("当前照片的适配依据") {
@@ -62,8 +62,8 @@ struct AdaptiveLUTPanel: View {
                         Text(report.scope).foregroundColor(AtelierPalette.muted)
                         Text("缩小预览与导出会各自测量当前分辨率；最终效果请用原尺寸检查。")
                             .foregroundColor(AtelierPalette.muted)
-                    }.font(.system(size: 9)).lineSpacing(3).padding(.top, 7)
-                }.font(.system(size: 10)).opacity(model.previewBusy ? 0.45 : 1)
+                    }.font(.atelier(.caption)).lineSpacing(3).padding(.top, 7)
+                }.font(.atelier(.label)).opacity(model.previewBusy ? 0.45 : 1)
             }
         }.disabled(model.selectedLUT == "none" || model.batchRunning)
     }

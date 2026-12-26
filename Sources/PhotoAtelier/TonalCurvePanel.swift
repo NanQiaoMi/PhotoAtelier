@@ -23,13 +23,13 @@ struct TonalCurvePanel: View {
                 Toggle("亮度分区", isOn: enabledBinding)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-                    .font(.system(size: 10))
+                    .font(.atelier(.label))
                 Spacer(minLength: 4)
                 Button("重置分区") {
                     model.adjustments.tonalCurve = TonalCurveSettings()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 9))
+                .font(.atelier(.caption))
                 .foregroundColor(AtelierPalette.muted)
                 .disabled(!isEnabled)
             }
@@ -46,13 +46,10 @@ struct TonalCurvePanel: View {
 
             DisclosureGroup("亮度分区说明") {
                 Text("按画面亮度范围调整，不会识别或分割具体物体。纯黑仍为黑，不会凭空恢复丢失的细节。相邻分区受单调曲线限制以避免明暗反转；实际效果请以预览为准。")
-                    .font(.system(size: 9))
-                    .foregroundColor(AtelierPalette.muted)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .hintText()
                     .padding(.top, 6)
             }
-            .font(.system(size: 9))
+            .font(.atelier(.caption))
         }
     }
 
@@ -77,10 +74,7 @@ public struct TonalDeltaSummary: View {
 
     public var body: some View {
         Text(summary)
-            .font(.system(size: 9))
-            .foregroundColor(AtelierPalette.muted)
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
+            .hintText()
     }
 
     private var summary: String {

@@ -50,7 +50,7 @@ struct AdaptiveDetailControls: View {
                 Text("普通缩图与原尺寸覆盖的噪点频段不同；导出按原尺寸重新测量，结果可能不同，请在 100% 检查。无法恢复源文件已丢失的纹理。")
                     .foregroundColor(AtelierPalette.muted)
             }
-        }.font(.system(size: 9)).lineSpacing(4)
+        }.font(.atelier(.caption)).lineSpacing(4)
             .disabled(model.batchRunning || model.scanning || model.selectedPhoto == nil)
     }
 

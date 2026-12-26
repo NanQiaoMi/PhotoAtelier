@@ -7,9 +7,9 @@ struct CreativeEffectsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("质感滤镜", systemImage: "sparkles").font(.system(size: 11, weight: .semibold))
+                Label("质感滤镜", systemImage: "sparkles").font(.atelier(.body, weight: .semibold))
                 Spacer()
-                Button("归零") { model.adjustments.creativeEffects = nil }.font(.system(size: 10))
+                Button("归零") { model.adjustments.creativeEffects = nil }.font(.atelier(.label))
                     .disabled(model.adjustments.creativeEffects?.isNeutral ?? true)
             }.padding(.bottom, 4)
 
@@ -60,15 +60,15 @@ struct CreativeEffectsPanel: View {
             AdjustmentSlider(title: "胶片颗粒", value: binding(\.grain), range: 0...1, percent: true)
 
             Text("可与任意色彩风格叠加；默认关闭。红晕模拟胶片背层光渗，薄雾提供黑柔柔焦漫射，褪色微抬暗部哑光，留银提升反差质感。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
         }.disabled(model.batchRunning)
     }
 
     private func quickPill(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundColor(.white.opacity(0.85))
+                .font(.atelier(.caption, weight: .medium))
+                .foregroundColor(AtelierPalette.ink)
                 .padding(.horizontal, 6).padding(.vertical, 2.5)
                 .background(AtelierPalette.raised)
                 .clipShape(Capsule())
