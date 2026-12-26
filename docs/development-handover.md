@@ -227,8 +227,19 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   ReferenceColorMatch / LUT* / OutputGamut / LensCorrection
   PreviewAnalysisCache/ProcessingProfile.swift # P4-1 预览检测缓存；P4-0 阶段计时
 Sources/PhotoAtelier/       # SwiftUI app
-  ContentView.swift         # 主布局：左侧库、预览、presetShelf、右侧 inspector
-  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写；P4-1 单遍参考图与风格架队列/去抖
+  WorkspaceView.swift       # 新界面框架：顶栏、照片条、照片列表、提示（ADR-021，默认关闭）
+  Cull/Edit/DeliverWorkspace.swift # 新界面的选片、修图、交付工作区
+  EditPanels.swift          # 新界面的光线色彩、风格面板与可拖动直方图
+  Kit.swift                 # 新界面控件：分组、滑杆、开关、下拉、分段、按钮、预设格、步进、输入框、空状态
+  WorkspaceCommands.swift   # “工作区”菜单与选片单键快捷键
+  ContentView.swift         # 旧界面主布局；其组成部分在 LibraryViews/BasicInspector/ExportInspector/StatusViews/PreviewToolbar
+  EditorLifecycle.swift     # 两套界面共用：重新渲染、离开面板时收起画笔、弹窗
+  AppModel.swift            # 模型主体：持有各存储对象、队列与缓存、初始化
+  AppStores.swift           # 状态：资料库/编辑/画布工具/预览/交付/界面六个存储对象（ADR-020、ADR-021）
+  AppModel+State.swift      # 过渡用转发层，旧界面删除后一并删除
+  AppModel+*.swift          # 按职责分组的命令：导入、索引、选片、预览、分析、撤销、蒙版、画笔、人像、交付等
+  DesignSystem.swift        # 颜色、字号、圆角的唯一来源
+  PanelControls.swift       # 面板共用控件：滑杆、标题、分隔线、直方图
   PhotoEngine 集成面板：AnalysisPanel/Basic/ColorToolsPanel/PortraitRetouchPanel/ReferenceColorPanel/IDPhotoPanel/MaskInspector
   PortraitModuleTypes.swift # P3-A：六大场景分类、20 模块枚举、大师预设定义
   PortraitModuleComponents.swift # P3-A：模块卡片（旁路/复位/HUD）、分类页签组件
@@ -326,7 +337,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 - `artifacts/`、`build/`、`.build/`、`.agentteam/` 均 gitignored；证据不要提交。
 - 真实照片只读、不复制、不提交；最终交付/报告中不嵌入真实照片截图。
 - benchmark 数字为 debug 对象 + 合成语料 + 本机负载，不可当 release 吞吐或真实画质验收。
-- 评级/废片/旗标/色标/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
+- 评级/废片/旗标/色标/调整/虚拟副本不写配方，保存在 `~/Library/Application Support/PhotoAtelier/catalogs/` 的目录索引中；当前激活的副本仍是会话状态。原片被其他软件改动后仍沿用原有记录（ADR-019）。保存、重试与损坏恢复契约见 `docs/DECISIONS.md` ADR-016：
   - 保存失败的快照留在内存，下次保存或退出时重试；退出时仍失败会弹窗让用户选择。
   - 索引损坏时原文件改名为 `*.corrupt-<UUID>.json`；存在但读不出时，本次会话不写入该文件夹。
 - 应用自检与 ui_smoke 的边界：只覆盖主路径/面板渲染，不覆盖滑杆/曲线/笔迹/GUI 点选等交互。
@@ -460,7 +471,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 | 证据目录 | `artifacts/`（gitignored，不入库） |
 | 架构/管线 | `Sources/PhotoCore/PhotoEngine.swift`、`Models.swift` |
 | 主 UI 布局 | `Sources/PhotoAtelier/ContentView.swift` |
-| 状态/预览/批量 | `Sources/PhotoAtelier/AppModel.swift` |
+| 状态/预览/批量 | `Sources/PhotoAtelier/AppStores.swift`、`AppModel*.swift` |
 
 ---
 

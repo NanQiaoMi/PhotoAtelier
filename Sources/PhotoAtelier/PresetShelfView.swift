@@ -96,31 +96,31 @@ struct PresetShelfView: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.atelier(.micro, weight: .bold))
                         .foregroundColor(AtelierPalette.muted)
                         .frame(width: 10)
                     Text("色彩风格")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.92))
+                        .font(.atelier(.body, weight: .semibold))
+                        .foregroundColor(AtelierPalette.ink)
                 }
             }
             .buttonStyle(.plain)
             .help(isExpanded ? "收起色彩风格栏，腾出更大画布空间" : "展开色彩风格栏，预览逐图效果")
 
             Text("\(model.lutOptions.count)")
-                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .font(.atelier(.micro, weight: .semibold, design: .monospaced))
                 .foregroundColor(AtelierPalette.muted)
                 .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 3).fill(AtelierPalette.raised))
+                .background(RoundedRectangle(cornerRadius: AtelierRadius.small).fill(AtelierPalette.raised))
                 .help("内置与导入的色彩风格总数")
 
             if !isExpanded {
                 HStack(spacing: 4) {
                     Text("当前:")
-                        .font(.system(size: 9))
+                        .font(.atelier(.caption))
                         .foregroundColor(AtelierPalette.muted)
                     Text(activeOptionName)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.atelier(.caption, weight: .semibold))
                         .foregroundColor(AtelierPalette.accent)
                 }
                 .padding(.horizontal, 6)
@@ -133,13 +133,13 @@ struct PresetShelfView: View {
             if isExpanded && model.selectedLUT != "none" {
                 HStack(spacing: 6) {
                     Text("浓度")
-                        .font(.system(size: 9.5))
+                        .font(.atelier(.caption))
                         .foregroundColor(AtelierPalette.muted)
                     Slider(value: $model.adjustments.lutIntensity, in: 0...1)
                         .controlSize(.mini)
                         .frame(width: 75)
                     Text("\(Int((model.adjustments.lutIntensity * 100).rounded()))%")
-                        .font(.system(size: 9, design: .monospaced))
+                        .font(.atelier(.caption, design: .monospaced))
                         .foregroundColor(AtelierPalette.accent)
                         .frame(width: 28, alignment: .leading)
 
@@ -149,7 +149,7 @@ struct PresetShelfView: View {
                             model.adoptRecommendedLUTIntensity()
                         } label: {
                             Text("推荐 \(Int((recommended * 100).rounded()))%")
-                                .font(.system(size: 8, weight: .medium))
+                                .font(.atelier(.micro, weight: .medium))
                                 .foregroundColor(AtelierPalette.accent)
                                 .padding(.horizontal, 5).padding(.vertical, 1)
                                 .background(AtelierPalette.accent.opacity(0.18))
@@ -160,8 +160,8 @@ struct PresetShelfView: View {
                     }
                 }
                 .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Color.black.opacity(0.22))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .background(AtelierPalette.well)
+                .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                 .padding(.leading, 4)
             }
 
@@ -169,7 +169,7 @@ struct PresetShelfView: View {
                 HStack(spacing: 5) {
                     ProgressView().controlSize(.mini)
                     Text("渲染缩图 \(previews.completed)/\(previews.total)")
-                        .font(.system(size: 8.5))
+                        .font(.atelier(.caption))
                         .foregroundColor(AtelierPalette.muted)
                 }
                 .padding(.leading, 6)
@@ -180,9 +180,9 @@ struct PresetShelfView: View {
             Button { model.showStyleBrowser = true } label: {
                 HStack(spacing: 3) {
                     Text("风格库全览")
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.atelier(.micro, weight: .semibold))
                 }
-                .font(.system(size: 10, weight: .medium))
+                .font(.atelier(.label, weight: .medium))
                 .foregroundColor(AtelierPalette.accent)
                 .lineLimit(1).fixedSize()
             }
@@ -205,11 +205,11 @@ struct PresetShelfView: View {
                     HStack(spacing: 3) {
                         Text(cat.title)
                         Text("\(cat.count)")
-                            .font(.system(size: 7.5, design: .monospaced))
+                            .font(.atelier(.micro, design: .monospaced))
                             .foregroundColor(isSel ? AtelierPalette.background.opacity(0.85) : AtelierPalette.muted)
                     }
-                    .font(.system(size: 9, weight: isSel ? .bold : .medium))
-                    .foregroundColor(isSel ? AtelierPalette.background : .white.opacity(0.85))
+                    .font(.atelier(.caption, weight: isSel ? .bold : .medium))
+                    .foregroundColor(isSel ? AtelierPalette.background : AtelierPalette.ink)
                     .padding(.horizontal, 7).padding(.vertical, 2.5)
                     .background(isSel ? AtelierPalette.accent : AtelierPalette.raised.opacity(0.7))
                     .clipShape(Capsule())
@@ -255,11 +255,11 @@ struct PresetShelfView: View {
                             scrollRelative(by: -3, proxy: proxy)
                         } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.atelier(.body, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 22, height: 44)
-                                .background(Color.black.opacity(0.68))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .background(AtelierPalette.scrim)
+                                .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                                 .shadow(color: .black.opacity(0.4), radius: 3)
                         }
                         .buttonStyle(.plain)
@@ -271,11 +271,11 @@ struct PresetShelfView: View {
                             scrollRelative(by: 3, proxy: proxy)
                         } label: {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.atelier(.body, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 22, height: 44)
-                                .background(Color.black.opacity(0.68))
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .background(AtelierPalette.scrim)
+                                .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                                 .shadow(color: .black.opacity(0.4), radius: 3)
                         }
                         .buttonStyle(.plain)
@@ -315,7 +315,7 @@ struct PresetShelfView: View {
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
                 // Background placeholder with subtle mood color
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: AtelierRadius.medium)
                     .fill(cardPlaceholderColor(option))
 
                 // Rendered photo thumbnail
@@ -332,16 +332,16 @@ struct PresetShelfView: View {
                     }
                 } else {
                     ZStack {
-                        Color.black.opacity(0.2)
+                        AtelierPalette.well
                         Image(systemName: option.id == "none" ? "circle.lefthalf.filled" : "camera.filters")
-                            .font(.system(size: 16, weight: .ultraLight))
+                            .font(.atelier(.title, weight: .ultraLight))
                             .foregroundColor(Color.white.opacity(0.6))
                     }
                 }
 
                 // Gradient scrim for caption legibility
                 LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.78)],
+                    colors: [Color.clear, AtelierPalette.scrim],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -350,7 +350,7 @@ struct PresetShelfView: View {
 
                 // Style name text inside the card
                 Text(option.name)
-                    .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
+                    .font(.atelier(.caption, weight: isSelected ? .bold : .medium))
                     .foregroundColor(isSelected ? AtelierPalette.accent : .white)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
@@ -360,18 +360,18 @@ struct PresetShelfView: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(AtelierPalette.accent)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .padding(4)
                 }
             }
             .frame(width: 102, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: AtelierRadius.medium)
                     .strokeBorder(
-                        isSelected ? AtelierPalette.accent : (isHovered ? Color.white.opacity(0.4) : Color.white.opacity(0.12)),
+                        isSelected ? AtelierPalette.accent : (isHovered ? Color.white.opacity(0.4) : AtelierPalette.fillStrong),
                         lineWidth: isSelected ? 2 : 1
                     )
             )

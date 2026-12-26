@@ -44,14 +44,14 @@ struct PortraitCard<Content: View>: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
-        .background(Color.black.opacity(0.18))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(AtelierPalette.well)
+        .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: AtelierRadius.medium)
                 .strokeBorder(
                     isBypassed
                         ? Color.orange.opacity(0.4)
-                        : (isActive ? AtelierPalette.accent.opacity(0.35) : Color.white.opacity(0.06)),
+                        : (isActive ? AtelierPalette.accent.opacity(0.35) : AtelierPalette.fill),
                     lineWidth: 1
                 )
         )
@@ -65,15 +65,15 @@ struct PortraitCard<Content: View>: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.atelier(.micro, weight: .bold))
                         .foregroundColor(AtelierPalette.muted)
                         .frame(width: 8)
                     Image(systemName: module.icon)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(isActive ? AtelierPalette.accent : .white.opacity(0.7))
+                        .font(.atelier(.label, weight: .semibold))
+                        .foregroundColor(isActive ? AtelierPalette.accent : AtelierPalette.inkSoft)
                     Text(module.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(isActive ? .white : .white.opacity(0.85))
+                        .font(.atelier(.body, weight: .semibold))
+                        .foregroundColor(isActive ? .white : AtelierPalette.ink)
                 }
             }
             .buttonStyle(.plain)
@@ -90,8 +90,8 @@ struct PortraitCard<Content: View>: View {
 
             if isBypassed {
                 Text("已旁路")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.orange)
+                    .font(.atelier(.micro, weight: .bold))
+                    .foregroundColor(AtelierPalette.attention)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(Color.orange.opacity(0.18))
                     .clipShape(Capsule())
@@ -102,7 +102,7 @@ struct PortraitCard<Content: View>: View {
                 model.togglePortraitModuleBypass(module)
             } label: {
                 Image(systemName: isBypassed ? "eye.slash.fill" : "eye.fill")
-                    .font(.system(size: 10))
+                    .font(.atelier(.label))
                     .foregroundColor(
                         isBypassed
                             ? .orange
@@ -112,9 +112,9 @@ struct PortraitCard<Content: View>: View {
                     .background(
                         (isBypassed || isHoldingBypass)
                             ? Color.orange.opacity(0.2)
-                            : Color.white.opacity(0.05)
+                            : AtelierPalette.fill
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
             }
             .buttonStyle(.plain)
             .help("点击临时停用/启用此模块效果；按住不放可瞬时比对关闭效果")
@@ -140,11 +140,11 @@ struct PortraitCard<Content: View>: View {
                     model.resetPortraitModule(module)
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 9))
-                        .foregroundColor(.white.opacity(0.6))
+                        .font(.atelier(.caption))
+                        .foregroundColor(AtelierPalette.inkSoft)
                         .padding(4)
-                        .background(Color.white.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .background(AtelierPalette.fill)
+                        .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                 }
                 .buttonStyle(.plain)
                 .help("将当前模块恢复为中性默认值")
@@ -185,10 +185,10 @@ struct PortraitCategoryTabBar: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: category.icon)
-                    .font(.system(size: 9))
+                    .font(.atelier(.caption))
 
                 Text(category.title)
-                    .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                    .font(.atelier(.label, weight: isSelected ? .semibold : .regular))
 
                 if hasActiveModules {
                     Circle()
@@ -196,19 +196,19 @@ struct PortraitCategoryTabBar: View {
                         .frame(width: 4, height: 4)
                 }
             }
-            .foregroundColor(isSelected ? AtelierPalette.background : .white.opacity(0.85))
+            .foregroundColor(isSelected ? AtelierPalette.background : AtelierPalette.ink)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(
                 isSelected
                     ? AtelierPalette.accent
-                    : (hasActiveModules ? Color.white.opacity(0.1) : Color.white.opacity(0.04))
+                    : (hasActiveModules ? AtelierPalette.fillStrong : AtelierPalette.fill)
             )
             .clipShape(Capsule())
             .overlay(
                 Capsule()
                     .strokeBorder(
-                        isSelected ? Color.clear : (hasActiveModules ? AtelierPalette.accent.opacity(0.4) : Color.white.opacity(0.08)),
+                        isSelected ? Color.clear : (hasActiveModules ? AtelierPalette.accent.opacity(0.4) : AtelierPalette.fill),
                         lineWidth: 1
                     )
             )
@@ -233,7 +233,7 @@ struct PortraitActiveHUD: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text("已启用效果 (\(activeModules.count))")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.atelier(.caption, weight: .bold))
                         .foregroundColor(AtelierPalette.accent)
 
                     Spacer(minLength: 0)
@@ -242,15 +242,15 @@ struct PortraitActiveHUD: View {
                         Button("恢复全部旁路") {
                             model.clearAllPortraitBypasses()
                         }
-                        .font(.system(size: 8.5))
+                        .font(.atelier(.caption))
                         .buttonStyle(.plain)
-                        .foregroundColor(.orange)
+                        .foregroundColor(AtelierPalette.attention)
                     }
 
                     Button("全部复位") {
                         model.resetAllPortraitAdjustments()
                     }
-                    .font(.system(size: 8.5))
+                    .font(.atelier(.caption))
                     .buttonStyle(.plain)
                     .foregroundColor(AtelierPalette.muted)
                 }
@@ -264,10 +264,10 @@ struct PortraitActiveHUD: View {
                 }
             }
             .padding(8)
-            .background(Color.black.opacity(0.24))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .background(AtelierPalette.well)
+            .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: AtelierRadius.medium)
                     .strokeBorder(AtelierPalette.accent.opacity(0.25), lineWidth: 1)
             )
             .padding(.bottom, 10)
@@ -285,9 +285,9 @@ struct PortraitActiveHUD: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: module.icon)
-                        .font(.system(size: 7.5))
+                        .font(.atelier(.micro))
                     Text(module.shortTitle)
-                        .font(.system(size: 8.5, weight: .medium))
+                        .font(.atelier(.caption, weight: .medium))
                 }
             }
             .buttonStyle(.plain)
@@ -297,22 +297,22 @@ struct PortraitActiveHUD: View {
                 model.togglePortraitModuleBypass(module)
             } label: {
                 Image(systemName: isBypassed ? "eye.slash.fill" : "eye.fill")
-                    .font(.system(size: 7.5))
-                    .foregroundColor(isBypassed ? .orange : AtelierPalette.accent)
+                    .font(.atelier(.micro))
+                    .foregroundColor(isBypassed ? AtelierPalette.attention : AtelierPalette.accent)
             }
             .buttonStyle(.plain)
             .help(isBypassed ? "点击恢复效果" : "点击旁路此效果")
         }
-        .foregroundColor(isBypassed ? .orange : .white.opacity(0.85))
+        .foregroundColor(isBypassed ? AtelierPalette.attention : AtelierPalette.ink)
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .background(
-            isBypassed ? Color.orange.opacity(0.2) : Color.white.opacity(0.08)
+            isBypassed ? Color.orange.opacity(0.2) : AtelierPalette.fill
         )
         .clipShape(Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(isBypassed ? Color.orange.opacity(0.5) : Color.white.opacity(0.12), lineWidth: 1)
+                .strokeBorder(isBypassed ? Color.orange.opacity(0.5) : AtelierPalette.fillStrong, lineWidth: 1)
         )
     }
 }

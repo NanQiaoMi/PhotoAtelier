@@ -9,9 +9,9 @@ struct AnalysisPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Label("照片分析", systemImage: "viewfinder")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.atelier(.heading, weight: .medium))
                 Spacer()
-                Button("重新分析") { model.reanalyze() }.font(.system(size: 9))
+                Button("重新分析") { model.reanalyze() }.font(.atelier(.caption))
                     .disabled(model.selectedPhoto == nil || model.analysisBusy)
             }
             if model.selectedPhoto != nil { SceneIntentPanel(model: model) }
@@ -19,24 +19,24 @@ struct AnalysisPanel: View {
                 HStack(spacing: 9) {
                     ProgressView().controlSize(.mini)
                     Text("正在读取像素与拍摄信息，并进行本机内容识别…")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                 }
             }
             if let error = model.analysisError {
-                Text(error).font(.system(size: 10)).foregroundColor(.orange)
+                Text(error).font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
             }
             if let analysis = model.analysis {
                 analysisDetails(analysis)
             } else if !model.analysisBusy {
                 Text("选择一张照片后，分析曝光、通道偏色、拍摄信息与可识别内容，再比较下方的三种处理结果。")
-                    .font(.system(size: 11)).foregroundColor(AtelierPalette.muted).lineSpacing(6)
+                    .font(.atelier(.body)).foregroundColor(AtelierPalette.muted).lineSpacing(6)
             }
         }
     }
 
     private func analysisDetails(_ analysis: PhotoAnalysis) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(analysis.summary).font(.system(size: 11)).lineSpacing(5)
+            Text(analysis.summary).font(.atelier(.body)).lineSpacing(5)
             metrics(analysis.metrics)
             if let colorScene = analysis.colorScene {
                 colorSceneDetails(colorScene, content: analysis.content)
@@ -50,60 +50,60 @@ struct AnalysisPanel: View {
                             Spacer()
                             Text(String(format: "%.0f%%", label.confidence * 100))
                                 .foregroundColor(AtelierPalette.muted)
-                        }.font(.system(size: 10)).help(label.source)
+                        }.font(.atelier(.label)).help(label.source)
                     }
                     Text("识别分数仅表示模型置信度，可能误判。")
-                        .font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
             }
             VStack(alignment: .leading, spacing: 11) {
                 heading("像素观察与处理方向")
                 ForEach(analysis.issues) { issue in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(issue.title).font(.system(size: 11, weight: .medium))
-                            .foregroundColor(issue.severity == .high ? .orange : AtelierPalette.accent)
-                        Text(issue.evidence).font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
-                        Text(issue.direction).font(.system(size: 10))
+                        Text(issue.title).font(.atelier(.body, weight: .medium))
+                            .foregroundColor(issue.severity == .high ? AtelierPalette.attention : AtelierPalette.accent)
+                        Text(issue.evidence).font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
+                        Text(issue.direction).font(.atelier(.label))
                     }.lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                         .padding(11).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AtelierPalette.raised.opacity(0.6)).cornerRadius(6)
+                        .background(AtelierPalette.raised.opacity(0.6)).cornerRadius(AtelierRadius.medium)
                 }
             }
             if let selected = model.automaticRecipe,
                let proposal = analysis.proposals.first(where: { $0.id == selected.styleID }) {
                 VStack(alignment: .leading, spacing: 9) {
                     Label("已采用 · \(proposal.title)", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 11)).foregroundColor(AtelierPalette.accent)
-                    Text(proposal.rationale).font(.system(size: 10)).lineSpacing(4)
-                    Text(proposal.confidenceBasis).font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.body)).foregroundColor(AtelierPalette.accent)
+                    Text(proposal.rationale).font(.atelier(.label)).lineSpacing(4)
+                    Text(proposal.confidenceBasis).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                     if let safety = proposal.safety { safetyDetails(safety) }
-                    Button("继续微调参数", action: editParameters).font(.system(size: 11))
+                    Button("继续微调参数", action: editParameters).font(.atelier(.body))
                     Text("批处理按每张照片重新分析，再叠加当前手动微调。LUT、几何与蒙版按当前配方应用。")
-                        .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
-                    Button("改为统一手动参数") { model.useManualParameters() }.font(.system(size: 9))
+                        .hintText(4)
+                    Button("改为统一手动参数") { model.useManualParameters() }.font(.atelier(.caption))
                 }
             } else {
                 Text("点击照片下方的方案卡片采用结果，再到“基础”和“局部”细调。")
-                    .font(.system(size: 10)).foregroundColor(AtelierPalette.accent).lineSpacing(5)
+                    .font(.atelier(.label)).foregroundColor(AtelierPalette.accent).lineSpacing(5)
             }
             Text("方案沿用用户选择的白平衡模式与手动冷暖，已开启的自动白平衡仍会调整颜色。依据评分不表示照片一定更好。阈值检查仅覆盖自动基础增量，后续手调、LUT 和局部叠加请继续前后对比。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .hintText(4)
             DisclosureGroup("拍摄与文件信息") {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(analysis.metadata) { item in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.label).font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
-                            Text(item.value).font(.system(size: 10)).textSelection(.enabled)
+                            Text(item.label).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
+                            Text(item.value).font(.atelier(.label)).textSelection(.enabled)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.padding(.top, 12)
-            }.font(.system(size: 10))
+            }.font(.atelier(.label))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(analysis.unsupportedReadings.enumerated()), id: \.offset) { _, text in
-                    Text(text).font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                    Text(text).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
             }.lineSpacing(4)
-            Button("保存详细分析 JSON") { model.saveAnalysis() }.font(.system(size: 10))
+            Button("保存详细分析 JSON") { model.saveAnalysis() }.font(.atelier(.label))
         }
     }
 
@@ -117,9 +117,9 @@ struct AnalysisPanel: View {
             metric("保留建议强度", String(format: "%.0f%%", value.retainedFraction * 100))
             metric("新增高光越界 / 黑位", String(format: "%.2f%% / %.2f%%",
                 value.introducedHighlightFraction * 100, value.introducedShadowFraction * 100))
-            Text(value.summary).font(.system(size: 9)).lineSpacing(3)
-            Text(value.scope).font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
-        }.padding(10).background(AtelierPalette.raised.opacity(0.5)).cornerRadius(5)
+            Text(value.summary).font(.atelier(.caption)).lineSpacing(3)
+            Text(value.scope).hintText(3)
+        }.padding(10).background(AtelierPalette.raised.opacity(0.5)).cornerRadius(AtelierRadius.medium)
     }
 
     private func metrics(_ value: PhotoAnalysisMetrics) -> some View {
@@ -129,14 +129,14 @@ struct AnalysisPanel: View {
             metric("接近纯黑像素", String(format: "%.1f%%", value.nearBlackFraction * 100))
             metric("可用近中性样本", String(format: "%.1f%%", value.neutralSampleFraction * 100))
             metric("亮度跨度估计", String(format: "%.1f EV", value.dynamicRangeStops))
-        }.padding(12).background(AtelierPalette.raised.opacity(0.6)).cornerRadius(6)
+        }.padding(12).background(AtelierPalette.raised.opacity(0.6)).cornerRadius(AtelierRadius.medium)
     }
 
     private func colorSceneDetails(_ value: ColorSceneProfile,
                                   content: [PhotoContentLabel]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             heading("整体色彩感觉")
-            Text(value.summary).font(.system(size: 10)).lineSpacing(4)
+            Text(value.summary).font(.atelier(.label)).lineSpacing(4)
             VStack(spacing: 7) {
                 metric("暖色 / 冷色", String(format: "%.0f%% / %.0f%%",
                                                value.warmFraction * 100,
@@ -167,18 +167,18 @@ struct AnalysisPanel: View {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(remaining) { region in regionDetails(region) }
                     }.padding(.top, 8)
-                }.font(.system(size: 10))
+                }.font(.atelier(.label))
             }
             let sceneLabels = content.prefix(3).map(\.label)
             let sceneContext = sceneLabels.isEmpty
                 ? "位置提示概括画面不同位置的色彩与明暗。"
                 : "画面线索：\(sceneLabels.joined(separator: "、"))。"
             Text("\(sceneContext)区域提示不代表主体或物体的边界。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
+                .hintText(3)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AtelierPalette.raised.opacity(0.38)).cornerRadius(6)
+        .background(AtelierPalette.raised.opacity(0.38)).cornerRadius(AtelierRadius.medium)
     }
 
     private func representativeRegions(from regions: [ColorSceneRegion]) -> [ColorSceneRegion] {
@@ -226,17 +226,17 @@ struct AnalysisPanel: View {
     private func regionDetails(_ region: ColorSceneRegion) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(region.title).font(.system(size: 10, weight: .medium))
+                Text(region.title).font(.atelier(.label, weight: .medium))
                 Spacer()
                 Text(String(format: "画面 %.0f%%", region.coverage * 100))
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
             }
-            Text(region.summary).font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
-            Text(region.direction).font(.system(size: 9)).lineSpacing(3)
+            Text(region.summary).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
+            Text(region.direction).font(.atelier(.caption)).lineSpacing(3)
         }.fixedSize(horizontal: false, vertical: true)
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AtelierPalette.raised.opacity(0.45)).cornerRadius(5)
+            .background(AtelierPalette.raised.opacity(0.45)).cornerRadius(AtelierRadius.medium)
     }
 
     private func metric(_ title: String, _ value: String) -> some View {
@@ -244,11 +244,11 @@ struct AnalysisPanel: View {
             Text(title).foregroundColor(AtelierPalette.muted)
             Spacer()
             Text(value).monospacedDigit()
-        }.font(.system(size: 10))
+        }.font(.atelier(.label))
     }
 
     private func heading(_ title: String) -> some View {
-        Text(title).font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+        Text(title).font(.atelier(.label, weight: .semibold)).foregroundColor(AtelierPalette.ink)
     }
 }
 
@@ -257,9 +257,9 @@ struct AnalysisProposalShelf: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("处理方案").font(.system(size: 10, weight: .semibold))
+                Text("处理方案").font(.atelier(.label, weight: .semibold))
                 Text("按当前照片分析 · 点击采用后可微调")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 Spacer()
             }
             if let analysis = model.analysis {
@@ -272,7 +272,7 @@ struct AnalysisProposalShelf: View {
                 HStack {
                     if model.analysisBusy { ProgressView().controlSize(.small) }
                     Text(model.analysisBusy ? "正在生成有依据的自动方案…" : "打开照片，比较三种自动处理方向")
-                        .font(.system(size: 11)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
                 }.frame(maxWidth: .infinity, minHeight: 115)
             }
         }.padding(.horizontal, 22).padding(.vertical, 15)
@@ -290,14 +290,14 @@ struct AnalysisProposalShelf: View {
                     if model.automaticRecipe?.styleID == proposal.id {
                         Image(systemName: "checkmark.circle.fill").foregroundColor(AtelierPalette.accent).padding(7)
                     }
-                }.frame(height: 94).clipped().cornerRadius(5)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(model.automaticRecipe?.styleID == proposal.id ? AtelierPalette.accent : .clear, lineWidth: 1.5))
-                Text(proposal.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                }.frame(height: 94).clipped().cornerRadius(AtelierRadius.medium)
+                    .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).stroke(model.automaticRecipe?.styleID == proposal.id ? AtelierPalette.accent : .clear, lineWidth: 1.5))
+                Text(proposal.title).font(.atelier(.label, weight: .medium)).lineLimit(1)
                 Text(String(format: "总补偿 %+.2f EV · 依据 %.0f", proposal.settings.exposureEV, proposal.confidence * 100))
-                    .font(.system(size: 8)).foregroundColor(AtelierPalette.muted).lineLimit(1)
+                    .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted).lineLimit(1)
                 if let safety = proposal.safety {
                     Text(String(format: "自动 %+.2f EV · 强度 %.0f%%", safety.exposureDeltaEV, safety.retainedFraction * 100))
-                        .font(.system(size: 8)).foregroundColor(AtelierPalette.muted).lineLimit(1)
+                        .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted).lineLimit(1)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.buttonStyle(.plain).help(proposal.rationale).disabled(model.batchRunning || model.analysisBusy)

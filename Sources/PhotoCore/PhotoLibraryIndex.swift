@@ -73,6 +73,12 @@ public struct PhotoAttributeRecord: Codable, Equatable {
     public func matches(fileSize: Int64, modificationTimestamp: TimeInterval) -> Bool {
         return self.fileSize == fileSize && abs(self.modificationTimestamp - modificationTimestamp) < 0.001
     }
+
+    /// Whether the record holds anything the user would miss.
+    var hasUserEdits: Bool {
+        rating != 0 || isRejected || isFlagged || colorLabel != .none
+            || adjustments != nil || lutIdentifier != nil || !virtualCopies.isEmpty
+    }
 }
 
 /// A serialized catalog representing all cached attributes for an imported folder.
@@ -170,6 +176,33 @@ public final class PhotoLibraryIndex {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(FolderCatalog.self, from: data)
+    }
+
+    /// Fills the photos from their saved records. Records belong to the path: a file
+    /// that another app has changed keeps its marks and edits, because leaving them
+    /// out would let the next save replace them with empty values. Only the quality
+    /// report describes the old pixels and is dropped.
+    /// Returns how many photos with saved edits have changed files.
+    public static func restore(_ photos: inout [PhotoItem], from catalog: FolderCatalog, root: URL) -> Int {
+        var changedFiles = 0
+        for i in photos.indices {
+            guard let record = catalog.records[relativePath(of: photos[i].url, relativeTo: root)] else { continue }
+            photos[i].rating = record.rating
+            photos[i].isRejected = record.isRejected
+            photos[i].isFlagged = record.isFlagged
+            photos[i].colorLabel = record.colorLabel
+            photos[i].qualityReport = record.qualityReport
+            photos[i].adjustments = record.adjustments
+            photos[i].lutIdentifier = record.lutIdentifier
+            photos[i].virtualCopies = record.virtualCopies
+            // An unreachable file (for example an unplugged drive) is not a changed one.
+            if let file = fileAttributes(for: photos[i].url),
+               !record.matches(fileSize: file.size, modificationTimestamp: file.mtime) {
+                photos[i].qualityReport = nil
+                if record.hasUserEdits { changedFiles += 1 }
+            }
+        }
+        return changedFiles
     }
 
     /// Merges the photos' current attributes into the latest catalog on disk.
