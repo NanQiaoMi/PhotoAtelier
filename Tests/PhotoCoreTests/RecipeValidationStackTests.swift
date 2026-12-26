@@ -70,6 +70,25 @@ final class RecipeValidationStackTests: XCTestCase {
         }
     }
 
+    /// The master-version comparison preview asks for the required version on the
+    /// preview queue. This overflowed 512 KB even in optimized builds.
+    func testRequiredRecipeVersionFitsDispatchSizedStack() throws {
+        let neutral = try onDispatchSizedStack {
+            PhotoEngine.requiredRecipeVersion(adjustments: AdjustmentSettings(), automatic: nil)
+        }
+        XCTAssertEqual(neutral, 9)
+
+        let recipe = populatedRecipe(version: 34)
+        let populated = try onDispatchSizedStack {
+            PhotoEngine.requiredRecipeVersion(adjustments: recipe.adjustments, automatic: recipe.automatic)
+        }
+        XCTAssertEqual(populated, 32)
+        let automaticOnly = try onDispatchSizedStack {
+            PhotoEngine.requiredRecipeVersion(adjustments: AdjustmentSettings(), automatic: recipe.automatic)
+        }
+        XCTAssertEqual(automaticOnly, 32)
+    }
+
     /// The whole synchronous chain of a batch export: `run` → `validateRecipe` →
     /// `validateVersion`, followed by settings validation and manifest creation.
     func testBatchRunEntryFitsDispatchSizedStack() throws {
