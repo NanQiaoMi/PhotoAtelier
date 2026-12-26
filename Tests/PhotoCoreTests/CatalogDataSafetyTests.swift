@@ -273,4 +273,66 @@ final class CatalogDataSafetyTests: XCTestCase {
         XCTAssertTrue(record.isFlagged)
         XCTAssertEqual(record.colorLabel, .purple)
     }
+
+    // MARK: - Files changed by another app
+
+    private func fullyEdited(_ photo: PhotoItem) -> PhotoItem {
+        PhotoItem(url: photo.url, relativePath: photo.relativePath, rating: 5, isRejected: true,
+                  isFlagged: true, colorLabel: .green,
+                  qualityReport: QualityReport(overallScore: 0.5, recommendation: .keep),
+                  adjustments: settings(ev: 2), lutIdentifier: "lut",
+                  virtualCopies: [VirtualCopy(name: "1", adjustments: settings(ev: 1),
+                                              createdAt: Date(timeIntervalSince1970: 1_000))])
+    }
+
+    private func reload(_ photo: PhotoItem, root: URL) throws -> (photo: PhotoItem, changedFiles: Int) {
+        var photos = [PhotoItem(url: photo.url, relativePath: photo.relativePath)]
+        let catalog = try index.loadCatalogPreservingCorruption(forRoot: root).catalog
+        let changed = PhotoLibraryIndex.restore(&photos, from: catalog, root: root)
+        return (photos[0], changed)
+    }
+
+    func testUnchangedFileRestoresEverything() throws {
+        let (root, blank) = try makePhoto(folder: "p")
+        let photo = fullyEdited(blank)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        let restored = try reload(photo, root: root)
+        XCTAssertEqual(restored.photo, photo)
+        XCTAssertEqual(restored.changedFiles, 0)
+    }
+
+    func testChangedFileKeepsEditsAndTheNextSaveDoesNotEraseThem() throws {
+        let (root, blank) = try makePhoto(folder: "p")
+        let photo = fullyEdited(blank)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        try Data(repeating: 2, count: 99).write(to: photo.url)
+
+        var expected = photo
+        expected.qualityReport = nil
+        let restored = try reload(photo, root: root)
+        XCTAssertEqual(restored.photo, expected)
+        XCTAssertEqual(restored.changedFiles, 1)
+
+        try index.mergeAndSave(photos: [restored.photo], forRoot: root)
+        let again = try reload(photo, root: root)
+        XCTAssertEqual(again.photo, expected)
+        XCTAssertEqual(again.changedFiles, 0, "saving records the new file identity")
+    }
+
+    func testUnreachableFileKeepsItsRecordAndIsNotReportedAsChanged() throws {
+        let (root, blank) = try makePhoto(folder: "p")
+        let photo = fullyEdited(blank)
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        try FileManager.default.removeItem(at: photo.url)
+        let restored = try reload(photo, root: root)
+        XCTAssertEqual(restored.photo, photo)
+        XCTAssertEqual(restored.changedFiles, 0)
+    }
+
+    func testChangedFileWithoutEditsIsNotReported() throws {
+        let (root, photo) = try makePhoto(folder: "p")
+        try index.mergeAndSave(photos: [photo], forRoot: root)
+        try Data(repeating: 2, count: 99).write(to: photo.url)
+        XCTAssertEqual(try reload(photo, root: root).changedFiles, 0)
+    }
 }

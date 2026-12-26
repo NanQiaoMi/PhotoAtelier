@@ -638,16 +638,16 @@ final class AppModel: ObservableObject {
                     let libraryRoot = currentRoot ?? root
                     let incoming = PhotoSelection.items(fileURLs: importedURLs, root: libraryRoot)
                     var merged = PhotoSelection.merge(existing: self.photos, incoming: incoming)
-                    self.restoreCatalogAttributes(for: &merged, root: libraryRoot)
+                    let changeNote = self.restoreCatalogAttributes(for: &merged, root: libraryRoot)
                     let added = merged.count - self.photos.count
                     self.photos = merged
                     self.status = added > 0
-                        ? "已追加 \(added) 张照片 · 共 \(merged.count) 张 · 原图保持不变"
-                        : "没有新增照片；重复或不支持的项目已记录。"
+                        ? "已追加 \(added) 张照片 · 共 \(merged.count) 张 · 原图保持不变\(changeNote)"
+                        : "没有新增照片；重复或不支持的项目已记录。\(changeNote)"
                     if self.selectedID == nil, let first = merged.first { self.selectPhoto(first) }
                 } else {
                     var incoming = PhotoSelection.items(fileURLs: importedURLs, root: root)
-                    self.restoreCatalogAttributes(for: &incoming, root: root)
+                    let changeNote = self.restoreCatalogAttributes(for: &incoming, root: root)
                     self.prepareLibraryTransition()
                     self.inputRoot = root
                     self.photos = incoming
@@ -657,7 +657,7 @@ final class AppModel: ObservableObject {
                     self.beforeImage = nil; self.afterImage = nil; self.thumbnails = [:]
                     self.status = incoming.isEmpty
                         ? "所选项目中没有被支持的照片。"
-                        : "已载入 \(incoming.count) 张照片 · \(root.lastPathComponent) · 原图保持不变"
+                        : "已载入 \(incoming.count) 张照片 · \(root.lastPathComponent) · 原图保持不变\(changeNote)"
                     self.requestPreview(immediate: true)
                 }
             }
@@ -679,7 +679,9 @@ final class AppModel: ObservableObject {
 
     // MARK: - P1-D Library Persistence (Non-destructive attribute catalog)
 
-    func restoreCatalogAttributes(for items: inout [PhotoItem], root: URL) {
+    /// Returns a note to append to the status when files with saved edits were
+    /// changed by another app; empty otherwise.
+    func restoreCatalogAttributes(for items: inout [PhotoItem], root: URL) -> String {
         // Edits that are not on disk yet are newer than the catalog. Overlaying them
         // avoids waiting for a save on the main thread, and also keeps them when
         // saving keeps failing. Must be read before the catalog.
@@ -694,24 +696,10 @@ final class AppModel: ObservableObject {
         } catch {
             unreadableCatalogRoot = root.standardizedFileURL
             errorMessage = "无法读取此文件夹已保存的评级与调整，本次修改不会写入，以免覆盖原有记录。请检查磁盘权限后重新打开文件夹。\n\(error.localizedDescription)"
-            return
+            return ""
         }
-        for i in items.indices {
-            let rel = PhotoLibraryIndex.relativePath(of: items[i].url, relativeTo: root)
-            if let rec = catalog.records[rel] {
-                let (size, mtime) = PhotoLibraryIndex.fileAttributes(for: items[i].url) ?? (0, 0)
-                if rec.matches(fileSize: size, modificationTimestamp: mtime) {
-                    items[i].rating = rec.rating
-                    items[i].isRejected = rec.isRejected
-                    items[i].isFlagged = rec.isFlagged
-                    items[i].colorLabel = rec.colorLabel
-                    items[i].qualityReport = rec.qualityReport
-                    items[i].adjustments = rec.adjustments
-                    items[i].lutIdentifier = rec.lutIdentifier
-                    items[i].virtualCopies = rec.virtualCopies
-                }
-            }
-        }
+        let changedFiles = PhotoLibraryIndex.restore(&items, from: catalog, root: root)
+        return changedFiles == 0 ? "" : " · \(changedFiles) 张照片的文件已被改动，沿用原有标记与调整"
     }
 
     private static func overlay(_ unsaved: [PhotoItem], onto items: inout [PhotoItem]) {
@@ -821,7 +809,7 @@ final class AppModel: ObservableObject {
                 switch result {
                 case .success(let items):
                     var restoredItems = items
-                    self.restoreCatalogAttributes(for: &restoredItems, root: root)
+                    let changeNote = self.restoreCatalogAttributes(for: &restoredItems, root: root)
                     // The active version is session state; a rescan must not reset it.
                     let activeCopies = self.photos.reduce(into: [String: UUID]()) { $0[$1.id] = $1.activeCopyID }
                     for i in restoredItems.indices {
@@ -833,7 +821,7 @@ final class AppModel: ObservableObject {
                     }
                     self.selectedIDs = self.selectedID.map { [$0] } ?? []
                     self.loadActiveVersion()
-                    self.status = restoredItems.isEmpty ? "此文件夹中没有支持的照片。" : "已载入 \(restoredItems.count) 张照片 · 原图保持不变"
+                    self.status = restoredItems.isEmpty ? "此文件夹中没有支持的照片。" : "已载入 \(restoredItems.count) 张照片 · 原图保持不变\(changeNote)"
                     self.requestPreview(immediate: true)
                 case .failure(let error): self.present(error)
                 }
@@ -2215,13 +2203,13 @@ final class AppModel: ObservableObject {
         }
 
         var merged = PhotoSelection.merge(existing: photos, incoming: incoming)
-        restoreCatalogAttributes(for: &merged, root: validRoot)
+        let changeNote = restoreCatalogAttributes(for: &merged, root: validRoot)
         let added = merged.count - photos.count
         photos = merged
 
         status = added > 0
-            ? "联机拍摄：已接入 \(added) 张新照片 · 共 \(merged.count) 张"
-            : "联机拍摄：收到照片更新 · 共 \(merged.count) 张"
+            ? "联机拍摄：已接入 \(added) 张新照片 · 共 \(merged.count) 张\(changeNote)"
+            : "联机拍摄：收到照片更新 · 共 \(merged.count) 张\(changeNote)"
 
         if tetheredConfig.autoSelectLatest, let latest = incoming.last {
             selectPhoto(latest)
