@@ -5,14 +5,13 @@ struct SceneIntentPanel: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(10)) {
             Text("题材与处理意图").font(.atelier(.body, weight: .medium))
-            Picker("处理方向", selection: Binding(get: { model.sceneIntent }, set: { model.setSceneIntent($0) })) {
-                ForEach(PhotoSceneIntent.allCases) { intent in Text(intent.title).tag(intent) }
-            }.labelsHidden().font(.atelier(.body)).disabled(model.batchRunning)
+            PanelPicker("处理方向", selection: Binding(get: { model.sceneIntent }, set: { model.setSceneIntent($0) }),
+                        options: PhotoSceneIntent.allCases.map { ($0, $0.title) }).labelsHidden().font(.atelier(.body)).disabled(model.batchRunning)
             if let scene = model.analysis?.sceneAssessment {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(scene.category.title).foregroundColor(AtelierPalette.accent)
+                    Text(scene.category.title).foregroundColor(AtelierPalette.link)
                     Spacer()
                     Text(source(scene.selectionSource)).foregroundColor(AtelierPalette.muted)
                 }.font(.atelier(.label, weight: .medium))
@@ -23,20 +22,20 @@ struct SceneIntentPanel: View {
                         .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
                 DisclosureGroup("判断依据与不确定性") {
-                    VStack(alignment: .leading, spacing: 7) {
+                    VStack(alignment: .leading, spacing: AtelierTheme.spacing(7)) {
                         ForEach(Array(scene.evidence.enumerated()), id: \.offset) { _, text in
                             Text(text).font(.atelier(.caption))
                         }
                         ForEach(Array(scene.uncertainties.enumerated()), id: \.offset) { _, text in
                             Text(text).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                         }
-                    }.lineSpacing(3).padding(.top, 8)
+                    }.lineSpacing(3).classicPadding(.top, 8)
                 }.font(.atelier(.label))
             }
             Text(model.automaticRecipe == nil
                  ? "此处更新分析和三种预览；点击方案后用于逐张批处理。LUT 沿用你的选择。"
                  : "切换意图会逐张重算当前路线，并保留手动微调；“保留已有风格”会固定当前基础结果。")
-                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .hintText(4)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(AtelierPalette.raised.opacity(0.5)).cornerRadius(AtelierRadius.medium)
     }

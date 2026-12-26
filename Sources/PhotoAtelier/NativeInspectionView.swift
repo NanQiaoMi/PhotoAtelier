@@ -8,6 +8,10 @@ struct NativeInspectionView: View {
     @State private var split = 0.5
 
     var body: some View {
+        if AtelierTheme.isWorkspace { workspaceBody } else { classicBody }
+    }
+
+    private var classicBody: some View {
         VStack(spacing: 0) {
             HStack {
                 Label("原尺寸局部检查", systemImage: "viewfinder").font(.atelier(.heading, weight: .semibold))
@@ -157,5 +161,95 @@ struct NativeInspectionView: View {
                 Text("当前配方未启用逐图细节适配。").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             }
         }
+    }
+}
+
+// MARK: - New interface
+
+extension NativeInspectionView {
+    /// The photo at full size first; where to look and what was applied beside it.
+    private var workspaceBody: some View {
+        SheetFrame(title: "原尺寸检查", size: CGSize(width: 1060, height: 740)) {
+            if controller.busy { ProgressView().controlSize(.small) }
+            Button("重新检查") { model.refreshNativeInspection(immediate: true, force: true) }
+                .buttonStyle(FlatButtonStyle(isQuiet: true)).disabled(model.batchRunning || model.scanning)
+        } content: {
+            HStack(spacing: 0) {
+                enlarged
+                ScrollView { side.padding(16) }.frame(width: 268)
+            }
+        } actions: {
+            Text("调整前").foregroundColor(AtelierPalette.muted)
+            SliderTrack(value: $split, range: 0...1).frame(width: 220, height: 26)
+                .accessibilityElement().accessibilityLabel("前后对比位置")
+            Text("调整后").foregroundColor(AtelierPalette.muted)
+            Spacer()
+            Button("完成") { model.closeNativeInspection() }
+                .buttonStyle(FlatButtonStyle(isProminent: true)).keyboardShortcut(.cancelAction)
+        }.font(.atelier(.label))
+    }
+
+    private var enlarged: some View {
+        GeometryReader { area in
+            if let result = controller.frame?.image {
+                let scale = max(1, displayScale)
+                let width = CGFloat(result.after.width) / scale, height = CGFloat(result.after.height) / scale
+                ScrollView([.horizontal, .vertical]) {
+                    ZStack(alignment: .leading) {
+                        Image(decorative: result.after, scale: scale).interpolation(.none)
+                        Image(decorative: result.before, scale: scale).interpolation(.none)
+                            .mask(alignment: .leading) { Rectangle().frame(width: width * split) }
+                        Rectangle().fill(.white.opacity(0.8)).frame(width: 1, height: height).offset(x: width * split)
+                    }
+                    .frame(width: width, height: height).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { split = min(1, max(0, $0.location.x / width)) })
+                    .frame(minWidth: area.size.width, minHeight: area.size.height)
+                }
+            } else {
+                VStack(spacing: 10) {
+                    if let error = controller.error {
+                        Text("无法完成检查").font(.atelier(.title, weight: .semibold))
+                        Text(error).font(.atelier(.body)).foregroundColor(AtelierPalette.attention)
+                            .multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 420)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text("正在按原尺寸处理…").font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.background(AtelierPalette.background)
+    }
+
+    private var side: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            navigator.frame(height: 158).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
+            Text("点击小图，换一处检查").statusText()
+            SegmentBar(options: [(512, "小"), (768, "中"), (1024, "大")], selection: Binding(
+                get: { model.nativeInspectionRegion.pixelSize }, set: { model.updateNativeInspection(pixelSize: $0) }))
+                .help("检查范围：512、768 或 1024 像素见方")
+            adaptationStrengthControls
+            if let frame = controller.frame {
+                Rectangle().fill(AtelierPalette.line).frame(height: 1).padding(.vertical, 2)
+                fact("照片尺寸", "\(Int(frame.image.outputExtent.width)) × \(Int(frame.image.outputExtent.height))")
+                fact("曝光", signed(frame.image.report.appliedExposureEV, "%+.2f"))
+                fact("对比度", signed((frame.resolvedSettings.contrast - 1) * 100, "%+.0f%%"))
+                fact("饱和度", signed((frame.resolvedSettings.saturation - 1) * 100, "%+.0f%%"))
+                fact("色彩空间", model.exportSettings.colorSpace.title)
+                if frame.automatic { Text("参数由自动方案针对原尺寸重新计算。").statusText() }
+                if !(frame.image.report.localDetails ?? []).isEmpty { nativePlans(frame).padding(.top, 6) }
+            }
+        }
+    }
+
+    private func signed(_ value: Double, _ format: String) -> String {
+        abs(value) < 0.005 ? "0" : String(format: format, value)
+    }
+
+    private func fact(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name).foregroundColor(AtelierPalette.muted)
+            Spacer()
+            Text(value).foregroundColor(AtelierPalette.inkSoft).monospacedDigit()
+        }.font(.atelier(.label))
     }
 }

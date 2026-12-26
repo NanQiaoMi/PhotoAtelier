@@ -183,3 +183,102 @@ final class DeliveryStore: ObservableObject {
     @Published var deliveryServerLocalURL: String?
     @Published var deliveryServerLANURL: String?
 }
+
+/// Where the user is in the new interface (ADR-021). `AppModel` does not forward these
+/// changes: switching a tool must not redraw views that observe the photo.
+final class InterfaceStore: ObservableObject {
+    /// Shows the new interface instead of the previous one. Remembered between launches.
+    @Published var usesWorkspaces: Bool {
+        didSet {
+            guard usesWorkspaces != oldValue else { return }
+            AtelierTheme.current = usesWorkspaces ? .workspace : .classic
+            preferences.set(usesWorkspaces, forKey: Self.key)
+            onLayoutChange()
+        }
+    }
+    @Published var workspace: Workspace = .cull
+    @Published var tool: EditTool = .light
+    @Published var deliveryPage: DeliveryPage = .export
+    @Published var showsSidebar = false
+    @Published var compare = false
+    @Published var tileWidth: CGFloat = 200
+    var onLayoutChange: () -> Void = {}
+
+    private static let key = "interface.usesWorkspaces"
+    private let preferences: UserDefaults
+
+    /// `--workspace <cull|edit|deliver>` opens the new interface for one launch.
+    init(preferences: UserDefaults, arguments: [String] = CommandLine.arguments) {
+        self.preferences = preferences
+        var requested: Workspace?
+        if let index = arguments.firstIndex(of: "--workspace"), arguments.count > index + 1 {
+            requested = Workspace(rawValue: arguments[index + 1])
+        }
+        // Self-tests drive the previous interface and must not depend on a preference.
+        let testing = arguments.contains { $0.hasSuffix("self-test") }
+        usesWorkspaces = requested != nil || (!testing && preferences.bool(forKey: Self.key))
+        workspace = requested ?? .cull
+        AtelierTheme.current = usesWorkspaces ? .workspace : .classic
+    }
+
+    /// The tool panel on screen, if any.
+    var panel: InspectorPanel? {
+        switch workspace {
+        case .cull: return nil
+        case .deliver: return deliveryPage == .export ? .export : .idPhoto
+        case .edit:
+            switch tool {
+            case .light: return .basic
+            case .style: return .reference
+            case .local: return .local
+            case .portrait: return .portrait
+            case .scene: return .scene
+            case .repair: return .repair
+            }
+        }
+    }
+}
+
+enum Workspace: String, CaseIterable, Identifiable {
+    case cull, edit, deliver
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .cull: return "选片"
+        case .edit: return "修图"
+        case .deliver: return "交付"
+        }
+    }
+}
+
+enum EditTool: String, CaseIterable, Identifiable {
+    case light, style, local, portrait, scene, repair
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .light: return "光线色彩"
+        case .style: return "风格"
+        case .local: return "局部"
+        case .portrait: return "人像"
+        case .scene: return "场景"
+        case .repair: return "修复"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .light: return "sun.max"
+        case .style: return "camera.filters"
+        case .local: return "circle.dashed"
+        case .portrait: return "person.crop.circle"
+        case .scene: return "mountain.2"
+        case .repair: return "bandage"
+        }
+    }
+}
+
+enum DeliveryPage: String, CaseIterable, Identifiable {
+    case export, idPhoto
+    var id: String { rawValue }
+    var title: String { self == .export ? "导出照片" : "证件照" }
+    var icon: String { self == .export ? "square.and.arrow.up" : "person.text.rectangle" }
+}

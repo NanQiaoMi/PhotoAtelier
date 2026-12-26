@@ -11,15 +11,12 @@ struct RegionalSuggestionsPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(10)) {
             Label("局部光线建议", systemImage: "viewfinder")
                 .font(.atelier(.body, weight: .medium))
 
             Text("建议根据当前照片的位置与亮度范围生成，描述的是候选区域，不代表识别出了具体物体。请先查看依据与注意事项，再确认是否建立蒙版。")
-                .font(.atelier(.caption))
-                .foregroundColor(AtelierPalette.muted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+                .hintText(4)
 
             if model.regionalSuggestions.isEmpty {
                 Text("完成照片分析后，有依据的局部光线建议会显示在这里。")
@@ -28,7 +25,7 @@ struct RegionalSuggestionsPanel: View {
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: AtelierTheme.spacing(8)) {
                     ForEach(Array(model.regionalSuggestions.prefix(3))) { suggestion in
                         RegionalSuggestionCard(
                             suggestion: suggestion,
@@ -42,10 +39,7 @@ struct RegionalSuggestionsPanel: View {
             }
 
             Text("采用后，蒙版会加入当前配方，并供所选文件夹的批处理共用。照片构图不同，请逐张复核蒙版范围。")
-                .font(.atelier(.caption))
-                .foregroundColor(AtelierPalette.muted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+                .hintText(4)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,10 +54,10 @@ private struct RegionalSuggestionCard: View {
     let apply: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(7)) {
             Text(suggestion.title)
                 .font(.atelier(.label, weight: .medium))
-                .foregroundColor(AtelierPalette.accent)
+                .foregroundColor(AtelierPalette.link)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(suggestion.evidence)
@@ -79,7 +73,7 @@ private struct RegionalSuggestionCard: View {
                     .font(.atelier(.caption))
             }
             .buttonStyle(.plain)
-            .foregroundColor(AtelierPalette.accent)
+            .foregroundColor(AtelierPalette.link)
             .disabled(isBusy)
         }
         .padding(10)

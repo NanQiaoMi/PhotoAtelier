@@ -16,6 +16,8 @@ struct PhotoCanvas: View {
     @ObservedObject var model: AppModel
     let compare: Bool
     @Binding var split: Double
+    /// The new interface shows selections only while they are being worked on.
+    var showsMasks = true
     @State private var draft: [MaskPoint] = []
     @State private var dragAction: CanvasDragAction?
     @State private var dragStartPoint: MaskPoint?
@@ -43,6 +45,15 @@ struct PhotoCanvas: View {
                     VStack(spacing: 15) {
                         ProgressView().controlSize(.small)
                         Text("正在生成色彩管理预览…").font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
+                    }
+                } else if AtelierTheme.isWorkspace {
+                    if model.photos.isEmpty {
+                        EmptyMessage(showsName: true, title: "打开照片，开始修图",
+                                     detail: "选择一个文件夹，或把照片拖到这里。原片不会被改动。", action: "打开照片…") {
+                            model.chooseInput()
+                        }
+                    } else {
+                        EmptyMessage(title: "选一张照片", detail: "从下方照片条或左侧列表中选择。")
                     }
                 } else {
                     emptyState
@@ -85,37 +96,58 @@ struct PhotoCanvas: View {
         }
     }
 
+    @ViewBuilder private var zoomControls: some View {
+        IconButton("minus.magnifyingglass", "缩小", isOn: false) {
+            zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero }
+        }.disabled(zoom <= 1)
+        Button { zoom = 1; pan = .zero; panOrigin = .zero } label: {
+            Text(zoom > 1 ? "\(Int(zoom * 100))%" : "适合").font(.atelier(.caption)).monospacedDigit()
+                .frame(width: 40, height: 26).contentShape(Rectangle())
+        }.help("适合窗口")
+        IconButton("plus.magnifyingglass", "放大", isOn: false) { zoom = min(6, zoom * 1.5) }.disabled(zoom >= 6)
+        if model.portraitFaceStatus.detectedFaceCount > 0 {
+            IconButton("face.dashed", zoom > 1.25 ? "回到整张照片" : "放大面部", isOn: zoom > 1.25) { focusOnPrimaryFace() }
+            IconButton("viewfinder", "显示五官位置", isOn: model.showFaceLandmarksHUD) {
+                model.showFaceLandmarksHUD.toggle()
+            }
+        }
+    }
+
+    @ViewBuilder private var classicZoomControls: some View {
+        Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.atelier(.caption)) }
+        if model.portraitFaceStatus.detectedFaceCount > 0 {
+            Button { focusOnPrimaryFace() } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "face.dashed")
+                    Text(zoom > 1.25 ? "还原" : "面部").font(.atelier(.caption))
+                }
+                .foregroundColor(zoom > 1.25 ? AtelierPalette.accent : AtelierPalette.muted)
+            }
+            .help(zoom > 1.25 ? "还原为适合窗口视图" : "一键智能缩放居中至面部区域，便于精细对比微雕细节")
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    model.showFaceLandmarksHUD.toggle()
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
+                    Text("五官").font(.atelier(.caption))
+                }
+                .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
+            }
+            .help("开启/关闭面部关键五官定位网格高亮")
+        }
+        Button { zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero } } label: { Image(systemName: "minus") }
+        Text("\(Int(zoom * 100))%").font(.atelier(.caption, design: .monospaced)).frame(width: 37)
+        Button { zoom = min(6, zoom * 1.5) } label: { Image(systemName: "plus") }
+    }
+
     private var canvasControls: some View {
         VStack {
             Spacer()
             HStack(spacing: 5) {
-                Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.atelier(.caption)) }
-                if model.portraitFaceStatus.detectedFaceCount > 0 {
-                    Button { focusOnPrimaryFace() } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: "face.dashed")
-                            Text(zoom > 1.25 ? "还原" : "面部").font(.atelier(.caption))
-                        }
-                        .foregroundColor(zoom > 1.25 ? AtelierPalette.accent : AtelierPalette.muted)
-                    }
-                    .help(zoom > 1.25 ? "还原为适合窗口视图" : "一键智能缩放居中至面部区域，便于精细对比微雕细节")
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            model.showFaceLandmarksHUD.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
-                            Text("五官").font(.atelier(.caption))
-                        }
-                        .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
-                    }
-                    .help("开启/关闭面部关键五官定位网格高亮")
-                }
-                Button { zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero } } label: { Image(systemName: "minus") }
-                Text("\(Int(zoom * 100))%").font(.atelier(.caption, design: .monospaced)).frame(width: 37)
-                Button { zoom = min(6, zoom * 1.5) } label: { Image(systemName: "plus") }
+                if AtelierTheme.isWorkspace { zoomControls } else { classicZoomControls }
                 Spacer()
                 if model.pickingMaskColor {
                     Label("点击照片取样颜色", systemImage: "eyedropper")
@@ -123,11 +155,11 @@ struct PhotoCanvas: View {
                 } else if model.repairBrushActive {
                     Label(model.repairSamplingCloneSource
                           ? "点击照片选择仿制来源"
-                          : "拖动涂抹修复/仿制（松开应用）",
+                          : AtelierTheme.isWorkspace ? "拖动涂抹，松开后生效；按 Esc 退出" : "拖动涂抹修复/仿制（松开应用）",
                           systemImage: "bandage")
                         .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.liquifyBrushActive {
-                    Label("拖动绘制液化笔迹（松开应用）", systemImage: "drop")
+                    Label(AtelierTheme.isWorkspace ? "拖动推移，松开后生效；按 Esc 退出" : "拖动绘制液化笔迹（松开应用）", systemImage: "drop")
                         .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.maskEditMode {
                     Label("拖动选中蒙版的控制点", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -141,7 +173,8 @@ struct PhotoCanvas: View {
                     Text("拖动查看前后变化").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
             }.buttonStyle(.plain).foregroundColor(AtelierPalette.muted)
-                .padding(.horizontal, 21).padding(.bottom, 11)
+                .padding(.horizontal, AtelierTheme.isWorkspace ? 14 : 21)
+                .padding(.bottom, AtelierTheme.isWorkspace ? 6 : 11)
         }
     }
 
@@ -165,8 +198,8 @@ struct PhotoCanvas: View {
                     .padding(14)
                 }
                 .frame(width: size.width, height: size.height)
-                .background(.black)
-                .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
+                .background(AtelierTheme.isWorkspace ? Color.clear : Color.black)
+                .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
                 .contentShape(Rectangle())
             )
         }
@@ -177,7 +210,7 @@ struct PhotoCanvas: View {
             ZStack(alignment: .topLeading) {
                 Image(nsImage: after).resizable().frame(width: size.width, height: size.height)
 
-                if model.showMaskCoverage, let coverage = model.maskOverlayImage {
+                if showsMasks, model.showMaskCoverage, let coverage = model.maskOverlayImage {
                     Image(nsImage: coverage).resizable().interpolation(.high)
                         .frame(width: size.width, height: size.height)
                         .opacity(min(1, max(0, model.maskOverlayOpacity)))
@@ -205,7 +238,7 @@ struct PhotoCanvas: View {
                     faceLandmarksOverlay(size)
                 }
 
-                if model.showMaskOverlay && (!comparisonVisible || model.maskInteractionActive) {
+                if showsMasks && model.showMaskOverlay && (!comparisonVisible || model.maskInteractionActive) {
                     maskOutlines(size)
                 }
                 if !draft.isEmpty { draftOutline(size) }
@@ -214,8 +247,8 @@ struct PhotoCanvas: View {
                 if model.maskEditMode { geometryHandles(size) }
             }
             .frame(width: size.width, height: size.height)
-            .background(.black)
-            .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
+            .background(AtelierTheme.isWorkspace ? Color.clear : Color.black)
+            .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)
                 .onChanged { event in handleDragChanged(event, size: size) }
@@ -427,9 +460,13 @@ struct PhotoCanvas: View {
     /// the in-flight draft in the accent colour, plus the clone source marker.
     /// The circle radius mirrors `RepairStroke.pixelRadius` (short image edge), so
     /// the guide matches the mask footprint instead of a per-axis ellipse.
+    /// The new interface shows a stroke until its result is there, never on top of it.
+    private var showsAppliedStrokes: Bool { !AtelierTheme.isWorkspace || model.previewBusy }
+
     private func repairOverlay(_ size: CGSize) -> some View {
         Canvas { context, canvasSize in
             func drawStroke(_ stroke: RepairStroke, color: Color, opacity: Double) {
+                let isPlain = AtelierTheme.isWorkspace
                 let radius = max(1.5, CGFloat(stroke.radius) * min(canvasSize.width, canvasSize.height))
                 guard let first = stroke.points.first else { return }
                 var path = Path()
@@ -437,11 +474,12 @@ struct PhotoCanvas: View {
                 for point in stroke.points.dropFirst() {
                     path.addLine(to: screen(point, size: canvasSize))
                 }
-                context.stroke(path, with: .color(color.opacity(opacity)),
+                if isPlain && stroke.points.count == 1 { path.addLine(to: screen(first, size: canvasSize)) }
+                context.stroke(path, with: .color(isPlain ? .white.opacity(0.35) : color.opacity(opacity)),
                                style: StrokeStyle(lineWidth: radius * 2,
                                                   lineCap: .round, lineJoin: .round,
-                                                  dash: [radius * 2 + 2, radius * 2 + 2]))
-                if stroke.points.count == 1 {
+                                                  dash: isPlain ? [] : [radius * 2 + 2, radius * 2 + 2]))
+                if stroke.points.count == 1 && !isPlain {
                     let center = screen(first, size: canvasSize)
                     context.stroke(Path(ellipseIn: CGRect(x: center.x - radius,
                                                           y: center.y - radius,
@@ -450,7 +488,7 @@ struct PhotoCanvas: View {
                                    with: .color(color.opacity(opacity)), lineWidth: 1)
                 }
             }
-            for stroke in model.repairBrushSettings.strokes {
+            for stroke in showsAppliedStrokes ? model.repairBrushSettings.strokes : [] {
                 let color: Color = stroke.mode == .heal ? .orange : .cyan
                 drawStroke(stroke, color: color, opacity: 0.45)
             }
@@ -515,7 +553,7 @@ struct PhotoCanvas: View {
                                    with: .color(color.opacity(0.6)), lineWidth: 1)
                 }
             }
-            for stroke in model.liquifySettings.strokes {
+            for stroke in showsAppliedStrokes ? model.liquifySettings.strokes : [] {
                 drawStroke(stroke, color: .white.opacity(0.55))
             }
             if let draft = model.liquifyDraftStroke {
@@ -677,7 +715,9 @@ struct PhotoCanvas: View {
     private func fit(_ image: CGSize, in area: CGSize) -> CGSize {
         guard image.width > 0, image.height > 0 else { return area }
         let scale = min(area.width / image.width, area.height / image.height)
-        return CGSize(width: image.width * scale, height: image.height * scale)
+        let size = CGSize(width: image.width * scale, height: image.height * scale)
+        // Whole points keep the edges of the photo crisp.
+        return AtelierTheme.isWorkspace ? CGSize(width: size.width.rounded(), height: size.height.rounded()) : size
     }
 
     private func normalized(_ point: CGPoint, size: CGSize) -> MaskPoint {

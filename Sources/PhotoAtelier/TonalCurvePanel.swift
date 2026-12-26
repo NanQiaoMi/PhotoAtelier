@@ -18,10 +18,10 @@ struct TonalCurvePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(10)) {
             HStack(spacing: 8) {
                 Toggle("亮度分区", isOn: enabledBinding)
-                    .toggleStyle(.switch)
+                    .toggleStyle(AtelierToggle(.switch))
                     .controlSize(.mini)
                     .font(.atelier(.label))
                 Spacer(minLength: 4)
@@ -47,13 +47,13 @@ struct TonalCurvePanel: View {
             DisclosureGroup("亮度分区说明") {
                 Text("按画面亮度范围调整，不会识别或分割具体物体。纯黑仍为黑，不会凭空恢复丢失的细节。相邻分区受单调曲线限制以避免明暗反转；实际效果请以预览为准。")
                     .hintText()
-                    .padding(.top, 6)
+                    .classicPadding(.top, 6)
             }
             .font(.atelier(.caption))
         }
     }
 
-    private func valueBinding(_ keyPath: WritableKeyPath<TonalCurveSettings, Double>) -> Binding<Double> {
+    func valueBinding(_ keyPath: WritableKeyPath<TonalCurveSettings, Double>) -> Binding<Double> {
         Binding(
             get: { model.adjustments.tonalCurve?[keyPath: keyPath] ?? 0 },
             set: { newValue in
@@ -74,7 +74,7 @@ public struct TonalDeltaSummary: View {
 
     public var body: some View {
         Text(summary)
-            .hintText()
+            .statusText()
     }
 
     private var summary: String {
