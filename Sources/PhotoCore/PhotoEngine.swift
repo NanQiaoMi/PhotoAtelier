@@ -1639,18 +1639,53 @@ public final class PhotoEngine {
     /// reference-color profile is stored as v10 data even at zero strength, so a
     /// present (non-nil) setting also requires v10. Neutral optional groups stay
     /// on the legacy version so old recipes keep their exact payload.
+    ///
+    /// Each group is checked in its own `@inline(never)` function: as one function the
+    /// copied settings structs needed more stack than a dispatch thread's 512 KB, even
+    /// in optimized builds. The order decides the result, so keep newest first.
     public static func requiredRecipeVersion(adjustments: AdjustmentSettings,
                                              automatic: AutomaticBatchRecipe?) -> Int {
-        let colorTools = [adjustments.colorTools,
-                          automatic?.baseline.colorTools,
-                          automatic?.referenceSettings.colorTools]
-        let lensEffects = [adjustments.lensEffects,
-                           automatic?.baseline.lensEffects,
-                           automatic?.referenceSettings.lensEffects]
+        if let version = gradeToolRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = facialBoneContourRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = eyebrowReshapeRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = facialContourRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = jawChinReshapeRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = noseReshapeRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = eyeShapeRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = expressionRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = facialHairRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = hairColorRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = bokehRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = eyelidRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = bodyReshapeRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = eyeTeethRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = multiPersonRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = skyRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = petRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = facialZonalRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = bodySkinRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = clothingRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = backdropRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = makeupRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = certificateRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = repairRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        if let version = version11ToolsRequiredVersion(adjustments: adjustments, automatic: automatic) { return version }
+        return portraitOrLegacyVersion(adjustments: adjustments, automatic: automatic)
+    }
+
+    @inline(never)
+    private static func gradeToolRequiredVersion(adjustments: AdjustmentSettings,
+                                                 automatic: AutomaticBatchRecipe?) -> Int? {
         let gradeToolGroups = [adjustments.gradeTools,
                                automatic?.baseline.gradeTools,
                                automatic?.referenceSettings.gradeTools]
         if gradeToolGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 34 }
+        return nil
+    }
+
+    @inline(never)
+    private static func facialBoneContourRequiredVersion(adjustments: AdjustmentSettings,
+                                                         automatic: AutomaticBatchRecipe?) -> Int? {
         let facialBoneContourGroups = [adjustments.facialBoneContour,
                                        automatic?.baseline.facialBoneContour,
                                        automatic?.referenceSettings.facialBoneContour]
@@ -1668,6 +1703,12 @@ public final class PhotoEngine {
             if hasFacialBoneContourOverride { break }
         }
         if facialBoneContourGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasFacialBoneContourOverride { return 33 }
+        return nil
+    }
+
+    @inline(never)
+    private static func eyebrowReshapeRequiredVersion(adjustments: AdjustmentSettings,
+                                                      automatic: AutomaticBatchRecipe?) -> Int? {
         let eyebrowReshapeGroups = [adjustments.eyebrowReshape,
                                     automatic?.baseline.eyebrowReshape,
                                     automatic?.referenceSettings.eyebrowReshape]
@@ -1685,6 +1726,12 @@ public final class PhotoEngine {
             if hasEyebrowReshapeOverride { break }
         }
         if eyebrowReshapeGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasEyebrowReshapeOverride { return 32 }
+        return nil
+    }
+
+    @inline(never)
+    private static func facialContourRequiredVersion(adjustments: AdjustmentSettings,
+                                                     automatic: AutomaticBatchRecipe?) -> Int? {
         let facialContourGroups = [adjustments.facialContour,
                                    automatic?.baseline.facialContour,
                                    automatic?.referenceSettings.facialContour]
@@ -1702,6 +1749,12 @@ public final class PhotoEngine {
             if hasFacialContourOverride { break }
         }
         if facialContourGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasFacialContourOverride { return 31 }
+        return nil
+    }
+
+    @inline(never)
+    private static func jawChinReshapeRequiredVersion(adjustments: AdjustmentSettings,
+                                                      automatic: AutomaticBatchRecipe?) -> Int? {
         let jawChinReshapeGroups = [adjustments.jawChinReshape,
                                     automatic?.baseline.jawChinReshape,
                                     automatic?.referenceSettings.jawChinReshape]
@@ -1719,6 +1772,12 @@ public final class PhotoEngine {
             if hasJawChinReshapeOverride { break }
         }
         if jawChinReshapeGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasJawChinReshapeOverride { return 30 }
+        return nil
+    }
+
+    @inline(never)
+    private static func noseReshapeRequiredVersion(adjustments: AdjustmentSettings,
+                                                   automatic: AutomaticBatchRecipe?) -> Int? {
         let noseReshapeGroups = [adjustments.noseReshape,
                                  automatic?.baseline.noseReshape,
                                  automatic?.referenceSettings.noseReshape]
@@ -1736,6 +1795,12 @@ public final class PhotoEngine {
             if hasNoseReshapeOverride { break }
         }
         if noseReshapeGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasNoseReshapeOverride { return 29 }
+        return nil
+    }
+
+    @inline(never)
+    private static func eyeShapeRequiredVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int? {
         let eyeShapeGroups = [adjustments.eyeShape,
                               automatic?.baseline.eyeShape,
                               automatic?.referenceSettings.eyeShape]
@@ -1753,6 +1818,12 @@ public final class PhotoEngine {
             if hasEyeShapeOverride { break }
         }
         if eyeShapeGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasEyeShapeOverride { return 28 }
+        return nil
+    }
+
+    @inline(never)
+    private static func expressionRequiredVersion(adjustments: AdjustmentSettings,
+                                                  automatic: AutomaticBatchRecipe?) -> Int? {
         let expressionGroups = [adjustments.expression,
                                 automatic?.baseline.expression,
                                 automatic?.referenceSettings.expression]
@@ -1770,6 +1841,12 @@ public final class PhotoEngine {
             if hasExpressionOverride { break }
         }
         if expressionGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasExpressionOverride { return 27 }
+        return nil
+    }
+
+    @inline(never)
+    private static func facialHairRequiredVersion(adjustments: AdjustmentSettings,
+                                                  automatic: AutomaticBatchRecipe?) -> Int? {
         let facialHairGroups = [adjustments.facialHair,
                                 automatic?.baseline.facialHair,
                                 automatic?.referenceSettings.facialHair]
@@ -1787,6 +1864,12 @@ public final class PhotoEngine {
             if hasFacialHairOverride { break }
         }
         if facialHairGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasFacialHairOverride { return 26 }
+        return nil
+    }
+
+    @inline(never)
+    private static func hairColorRequiredVersion(adjustments: AdjustmentSettings,
+                                                 automatic: AutomaticBatchRecipe?) -> Int? {
         let hairColorGroups = [adjustments.hairColor,
                                automatic?.baseline.hairColor,
                                automatic?.referenceSettings.hairColor]
@@ -1804,10 +1887,22 @@ public final class PhotoEngine {
             if hasHairColorOverride { break }
         }
         if hairColorGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasHairColorOverride { return 25 }
+        return nil
+    }
+
+    @inline(never)
+    private static func bokehRequiredVersion(adjustments: AdjustmentSettings,
+                                             automatic: AutomaticBatchRecipe?) -> Int? {
         let bokehGroups = [adjustments.bokehBlur,
                            automatic?.baseline.bokehBlur,
                            automatic?.referenceSettings.bokehBlur]
         if bokehGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 24 }
+        return nil
+    }
+
+    @inline(never)
+    private static func eyelidRequiredVersion(adjustments: AdjustmentSettings,
+                                              automatic: AutomaticBatchRecipe?) -> Int? {
         let eyelidGroups = [adjustments.eyelidAegyoSal,
                             automatic?.baseline.eyelidAegyoSal,
                             automatic?.referenceSettings.eyelidAegyoSal]
@@ -1825,55 +1920,139 @@ public final class PhotoEngine {
             if hasEyelidOverride { break }
         }
         if eyelidGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) || hasEyelidOverride { return 23 }
+        return nil
+    }
+
+    @inline(never)
+    private static func bodyReshapeRequiredVersion(adjustments: AdjustmentSettings,
+                                                   automatic: AutomaticBatchRecipe?) -> Int? {
         let bodyReshapeGroups = [adjustments.bodyReshape,
                                  automatic?.baseline.bodyReshape,
                                  automatic?.referenceSettings.bodyReshape]
         if bodyReshapeGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 22 }
+        return nil
+    }
+
+    @inline(never)
+    private static func eyeTeethRequiredVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int? {
         let eyeTeethGroups = [adjustments.eyeTeeth,
                               automatic?.baseline.eyeTeeth,
                               automatic?.referenceSettings.eyeTeeth]
         if eyeTeethGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 21 }
+        return nil
+    }
+
+    @inline(never)
+    private static func multiPersonRequiredVersion(adjustments: AdjustmentSettings,
+                                                   automatic: AutomaticBatchRecipe?) -> Int? {
         let multiPersonGroups = [adjustments.multiPerson,
                                  automatic?.baseline.multiPerson,
                                  automatic?.referenceSettings.multiPerson]
         if multiPersonGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 20 }
+        return nil
+    }
+
+    @inline(never)
+    private static func skyRequiredVersion(adjustments: AdjustmentSettings,
+                                           automatic: AutomaticBatchRecipe?) -> Int? {
         let skyGroups = [adjustments.sky,
                          automatic?.baseline.sky,
                          automatic?.referenceSettings.sky]
         if skyGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 19 }
+        return nil
+    }
+
+    @inline(never)
+    private static func petRequiredVersion(adjustments: AdjustmentSettings,
+                                           automatic: AutomaticBatchRecipe?) -> Int? {
         let petGroups = [adjustments.petEnhancement,
                          automatic?.baseline.petEnhancement,
                          automatic?.referenceSettings.petEnhancement]
         if petGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 18 }
+        return nil
+    }
+
+    @inline(never)
+    private static func facialZonalRequiredVersion(adjustments: AdjustmentSettings,
+                                                   automatic: AutomaticBatchRecipe?) -> Int? {
         let facialZonalGroups = [adjustments.facialZonal,
                                  automatic?.baseline.facialZonal,
                                  automatic?.referenceSettings.facialZonal]
         if facialZonalGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 17 }
+        return nil
+    }
+
+    @inline(never)
+    private static func bodySkinRequiredVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int? {
         let bodySkinGroups = [adjustments.bodySkin,
                               automatic?.baseline.bodySkin,
                               automatic?.referenceSettings.bodySkin]
         if bodySkinGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 16 }
+        return nil
+    }
+
+    @inline(never)
+    private static func clothingRequiredVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int? {
         let clothingGroups = [adjustments.clothing,
                               automatic?.baseline.clothing,
                               automatic?.referenceSettings.clothing]
         if clothingGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 15 }
+        return nil
+    }
+
+    @inline(never)
+    private static func backdropRequiredVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int? {
         let backdropGroups = [adjustments.backdrop,
                               automatic?.baseline.backdrop,
                               automatic?.referenceSettings.backdrop]
         if backdropGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 14 }
+        return nil
+    }
+
+    @inline(never)
+    private static func makeupRequiredVersion(adjustments: AdjustmentSettings,
+                                              automatic: AutomaticBatchRecipe?) -> Int? {
         let makeupGroups = [adjustments.makeup,
                             automatic?.baseline.makeup,
                             automatic?.referenceSettings.makeup]
         if makeupGroups.contains(where: { $0.map { $0.requiresVersion14 } ?? false }) { return 14 }
         if makeupGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 13 }
+        return nil
+    }
+
+    @inline(never)
+    private static func certificateRequiredVersion(adjustments: AdjustmentSettings,
+                                                   automatic: AutomaticBatchRecipe?) -> Int? {
         let certificateGroups = [adjustments.certificatePhoto,
                                  automatic?.baseline.certificatePhoto,
                                  automatic?.referenceSettings.certificatePhoto]
         if certificateGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 12 }
+        return nil
+    }
+
+    @inline(never)
+    private static func repairRequiredVersion(adjustments: AdjustmentSettings,
+                                              automatic: AutomaticBatchRecipe?) -> Int? {
         let repairGroups = [adjustments.repairBrush,
                             automatic?.baseline.repairBrush,
                             automatic?.referenceSettings.repairBrush]
         if repairGroups.contains(where: { $0.map { !$0.isNeutral } ?? false }) { return 12 }
+        return nil
+    }
+
+    @inline(never)
+    private static func version11ToolsRequiredVersion(adjustments: AdjustmentSettings,
+                                                      automatic: AutomaticBatchRecipe?) -> Int? {
+        let colorTools = [adjustments.colorTools,
+                          automatic?.baseline.colorTools,
+                          automatic?.referenceSettings.colorTools]
+        let lensEffects = [adjustments.lensEffects,
+                           automatic?.baseline.lensEffects,
+                           automatic?.referenceSettings.lensEffects]
         let liquifyGroups = [adjustments.liquify,
                              automatic?.baseline.liquify,
                              automatic?.referenceSettings.liquify]
@@ -1881,6 +2060,12 @@ public final class PhotoEngine {
             || lensEffects.contains { $0.map { !$0.isNeutral } ?? false }
             || liquifyGroups.contains { $0.map { !$0.isNeutral } ?? false }
         if needsVersion11 { return 11 }
+        return nil
+    }
+
+    @inline(never)
+    private static func portraitOrLegacyVersion(adjustments: AdjustmentSettings,
+                                                automatic: AutomaticBatchRecipe?) -> Int {
         let portraits = [adjustments.portrait,
                          automatic?.baseline.portrait,
                          automatic?.referenceSettings.portrait]
