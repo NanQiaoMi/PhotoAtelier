@@ -103,6 +103,13 @@
 
 **风险**：计时本身引入抖动 → 只在环境变量开启；`ProcessingProfile` 不进入配方/清单 JSON。
 
+**P4-3 增量（2026-12-01，分支 `perf/p4-3-preview-metrics`）**：
+- `ProcessingProfile` 增加 `counters: [String: Int]` 与 `counter(_:)`；`ProcessingProfiler.count(_:by:)` 在 profiling 关闭时是空操作，`snapshot()` 一并带出。
+- 已接入：地标缓存的 `cache.primary.hit/miss`、`cache.liquify.hit/miss`，实际调用 Vision 的 `visionDetections`，语义蒙版生成的 `semanticMaskGenerations`，人像分割的 `personMatteDetections`。
+- `Scripts/benchmark.swift` 升到 `schemaVersion 7`，在 `previewSession.profile.counters` 输出计数器（只增字段，v6 字段保持不变）。
+- 尚未完成：`ciContextCreations`、`portraitRasterRenders`、`boxBlurCalls`、`previewRasterCopies` 需要跨静态/全局路径计数，留到后续切片；`make bench` 与 `previewPortraitSession` / `previewMaskCache` / `proposalRefresh` / `batchManifest` / `previewRaster` 基准阶段也待补。
+- 本机只有 CommandLineTools，仅执行了 `swiftc -parse`；`swift build`/`swift test`/benchmark 需在完整 Xcode 或 CI 运行。
+
 **实现记录（2026-11-29，分支 `perf/p4-0-instrumentation`）**：
 
 | 文件 | 改动 |

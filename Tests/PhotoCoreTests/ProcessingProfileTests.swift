@@ -37,6 +37,28 @@ final class ProcessingProfileTests: XCTestCase {
         XCTAssertTrue(profile.summary.contains("lut="))
     }
 
+    func testDisabledProfilerCountsNothing() {
+        let profiler = ProcessingProfiler(enabled: false)
+        profiler.count("visionDetections")
+        profiler.count("semanticMaskGenerations", by: 4)
+        let profile = profiler.snapshot()
+        XCTAssertTrue(profile.counters.isEmpty)
+        XCTAssertEqual(profile.counter("visionDetections"), 0)
+    }
+
+    func testProfilerCountersAccumulateAndSummarize() {
+        let profiler = ProcessingProfiler(enabled: true)
+        profiler.count("visionDetections")
+        profiler.count("visionDetections")
+        profiler.count("semanticMaskGenerations", by: 3)
+        let profile = profiler.snapshot()
+        XCTAssertEqual(profile.counter("visionDetections"), 2)
+        XCTAssertEqual(profile.counter("semanticMaskGenerations"), 3)
+        XCTAssertEqual(profile.counters["cache.primary.hit"], nil)
+        XCTAssertTrue(profile.summary.contains("counters["))
+        XCTAssertTrue(profile.summary.contains("visionDetections=2"))
+    }
+
     func testProcessedPhotoProfileDefaultsToNil() {
         let image = CIImage(color: CIColor.black).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
         let photo = ProcessedPhoto(image: image, report: ProcessingReport())

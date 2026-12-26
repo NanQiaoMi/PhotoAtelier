@@ -708,6 +708,7 @@ do {
                 row["profile"] = [
                     "totalMilliseconds": profile.totalMilliseconds,
                     "stageMilliseconds": profile.stageMilliseconds,
+                    "counters": profile.counters,
                 ] as [String: Any]
             }
             sessionRows.append(row)
@@ -1246,7 +1247,7 @@ do {
     let peak = peakResidentBytes()
     let totalMS = milliseconds(since: processStart)
     var report: [String: Any] = [
-        "schemaVersion": 6,
+        "schemaVersion": 7,
         "generatedAt": ISO8601DateFormatter().string(from: Date()),
         "command": arguments.joined(separator: " "),
         "workRoot": workRoot.path,
@@ -1288,6 +1289,7 @@ do {
             "P4-0 previewSession reuses one 1500px proxy bake and then runs 10 exposure/contrast steps; stage timings are opt-in profiler output and do not include SwiftUI/AppKit drawing or preview-queue contention",
             "P4-0 styleShelf processes the app's 38 cards (none + every built-in and film LUT) on one 240px proxy; it measures the real engine cost per card but not NSImage creation, SwiftUI layout or style-queue scheduling",
             "schemaVersion 6 adds the P4-0 phases; earlier phases keep their meaning",
+            "schemaVersion 7 exposes opt-in profiler counters under previewSession.profile.counters (Vision passes, semantic mask generations, cache hits/misses); counters stay empty unless ATELIER_PROFILE or an explicit profiler is enabled",
         ],
     ]
     if !failures.isEmpty { report["failures"] = failures }
