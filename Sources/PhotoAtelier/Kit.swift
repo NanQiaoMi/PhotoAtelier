@@ -184,7 +184,7 @@ struct SliderTrack: View {
                 if let neutral, NSApp.currentEvent?.clickCount == 2, abs(drag.translation.width) < 2 { return set(neutral) }
                 let span = range.upperBound - range.lowerBound
                 if let last {
-                    let speed = NSEvent.modifierFlags.contains(.shift) ? 0.2 : 1
+                    let speed = (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.shift) ? 0.2 : 1
                     let new = last.value + Double((drag.location.x - last.x) / width) * span * speed
                     self.last = (drag.location.x, new)
                     set(new)

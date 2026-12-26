@@ -317,6 +317,9 @@ struct IDPhotoPanel: View {
         if let report {
             if report.applied {
                 let coverage = String(format: "%.1f%%", report.coverage * 100)
+                if AtelierTheme.isWorkspace {
+                    return "已换好背景。" + (settings.size == nil ? "" : "照片已裁剪，请再检查一遍已有的局部选区。")
+                }
                 let note = report.note.map { "；" + $0 } ?? ""
                 return "已应用：检测到人物（覆盖率约 " + coverage + "）" + note
             }
@@ -435,6 +438,7 @@ struct IDPhotoPanel: View {
     }
 
     private var pixelLabel: String {
+        if AtelierTheme.isWorkspace && settings.size == nil { return "与原片相同" }
         let size = settings.size ?? settings.print.photoSize
         let pixels = IDPhotoLayout.pixelSize(for: size, dpi: settings.crop.dpi)
         return "\(Int(pixels.width))×\(Int(pixels.height)) px"

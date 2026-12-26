@@ -851,17 +851,14 @@ struct PortraitRetouchPanel: View {
                     Text("\(model.liquifySettings.strokes.count) 笔")
                         .font(.atelier(.caption, design: .monospaced))
                         .foregroundColor(AtelierPalette.muted)
+                    if AtelierTheme.isWorkspace { Spacer(minLength: 0) }
                     Button("撤销一笔") { model.removeLastLiquifyStroke() }
-                        .font(.atelier(.caption)).buttonStyle(.plain)
-                        .foregroundColor(AtelierPalette.link)
-                        .disabled(model.batchRunning)
+                        .modifier(StrokeButton(color: AtelierPalette.link)).disabled(model.batchRunning)
                     Button("清空") { model.clearLiquifyStrokes() }
-                        .font(.atelier(.caption)).buttonStyle(.plain)
-                        .foregroundColor(AtelierPalette.muted)
-                        .disabled(model.batchRunning)
+                        .modifier(StrokeButton(color: AtelierPalette.muted)).disabled(model.batchRunning)
                 }
                 Spacer(minLength: 0)
-            }
+            }.padding(.trailing, AtelierTheme.isWorkspace ? -8 : 0)
             .classicPadding(.top, 2)
 
             if model.liquifyBrushActive {
@@ -902,20 +899,17 @@ struct PortraitRetouchPanel: View {
                     Text("\(model.repairBrushSettings.strokes.count) 笔")
                         .font(.atelier(.caption, design: .monospaced))
                         .foregroundColor(AtelierPalette.muted)
+                    if AtelierTheme.isWorkspace { Spacer(minLength: 0) }
                     Button("撤销一笔") { model.removeLastRepairStroke() }
-                        .font(.atelier(.caption)).buttonStyle(.plain)
-                        .foregroundColor(AtelierPalette.link)
-                        .disabled(model.batchRunning)
+                        .modifier(StrokeButton(color: AtelierPalette.link)).disabled(model.batchRunning)
                     Button("清空") { model.clearRepairStrokes() }
-                        .font(.atelier(.caption)).buttonStyle(.plain)
-                        .foregroundColor(AtelierPalette.muted)
-                        .disabled(model.batchRunning)
+                        .modifier(StrokeButton(color: AtelierPalette.muted)).disabled(model.batchRunning)
                 }
                 Spacer(minLength: 0)
-            }.classicPadding(.top, 10)
-            Text(AtelierTheme.isWorkspace && model.canDrawRepairBrush && model.repairBrushSettings.strokes.isEmpty
-                 ? "涂抹斑点或杂物，松开后自动修补。" : model.repairStatusNote)
-                .statusText()
+            }.padding(.trailing, AtelierTheme.isWorkspace ? -8 : 0).classicPadding(.top, 10)
+            Text(AtelierTheme.isWorkspace && model.canDrawRepairBrush
+                 ? (model.repairBrushMode == .heal ? "涂抹斑点或杂物，松开后自动修补。" : "先选一处来源，再涂抹要盖住的地方。") : model.repairStatusNote)
+                .statusText().padding(.vertical, AtelierTheme.isWorkspace ? 6 : 0)
                 .classicPadding(.top, 6)
             if model.repairBrushActive {
                 VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
@@ -2203,3 +2197,15 @@ extension JawChinReshapeSettings: SwitchableSettings {}
 extension NoseReshapeSettings: SwitchableSettings {}
 extension PetEnhancementSettings: SwitchableSettings {}
 extension SkyEnhancementSettings: SwitchableSettings {}
+
+/// Small actions beside a brush.
+private struct StrokeButton: ViewModifier {
+    let color: Color
+    @ViewBuilder func body(content: Content) -> some View {
+        if AtelierTheme.isWorkspace {
+            content.buttonStyle(FlatButtonStyle(isQuiet: true))
+        } else {
+            content.font(.atelier(.caption)).buttonStyle(.plain).foregroundColor(color)
+        }
+    }
+}

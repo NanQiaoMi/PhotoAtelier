@@ -94,6 +94,14 @@ private struct ExportBar: View {
             && !(model.automaticRecipe != nil && model.analysisBusy)
     }
 
+    /// Only what happened: zeros say nothing.
+    private var lastResult: String {
+        var parts = ["已导出 \(delivery.succeeded) 张"]
+        if delivery.skipped > 0 { parts.append("跳过 \(delivery.skipped) 张") }
+        if delivery.failed > 0 { parts.append("失败 \(delivery.failed) 张") }
+        return parts.joined(separator: "，")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             if delivery.batchRunning {
@@ -104,11 +112,16 @@ private struct ExportBar: View {
                 Button("停止") { model.cancelBatch() }.help("已完成的照片会保留")
             } else {
                 Text(delivery.lastManifest == nil ? delivery.outputRoot.map { "保存到 \($0.lastPathComponent)" } ?? "开始时会先选择保存位置"
-                     : "上次：成功 \(delivery.succeeded)，跳过 \(delivery.skipped)，失败 \(delivery.failed)")
+                     : lastResult)
                     .font(.atelier(.label)).foregroundColor(delivery.failed > 0 ? AtelierPalette.attention : AtelierPalette.muted)
                     .lineLimit(1)
-                if !delivery.batchMessages.isEmpty { Button("记录") { showsLog = true } }
                 Spacer()
+                if !delivery.batchMessages.isEmpty {
+                    Button("记录") { showsLog = true }.buttonStyle(FlatButtonStyle(isQuiet: true))
+                }
+                if delivery.lastManifest != nil, let folder = delivery.outputRoot {
+                    Button("在访达中显示") { NSWorkspace.shared.open(folder) }
+                }
                 Button("导出") { model.startBatch() }
                     .buttonStyle(FlatButtonStyle(isProminent: true)).disabled(!canStart)
             }

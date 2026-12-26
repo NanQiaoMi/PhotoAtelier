@@ -155,11 +155,11 @@ struct PhotoCanvas: View {
                 } else if model.repairBrushActive {
                     Label(model.repairSamplingCloneSource
                           ? "点击照片选择仿制来源"
-                          : "拖动涂抹修复/仿制（松开应用）",
+                          : AtelierTheme.isWorkspace ? "拖动涂抹，松开后生效；按 Esc 退出" : "拖动涂抹修复/仿制（松开应用）",
                           systemImage: "bandage")
                         .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.liquifyBrushActive {
-                    Label("拖动绘制液化笔迹（松开应用）", systemImage: "drop")
+                    Label(AtelierTheme.isWorkspace ? "拖动推移，松开后生效；按 Esc 退出" : "拖动绘制液化笔迹（松开应用）", systemImage: "drop")
                         .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.maskEditMode {
                     Label("拖动选中蒙版的控制点", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -460,9 +460,13 @@ struct PhotoCanvas: View {
     /// the in-flight draft in the accent colour, plus the clone source marker.
     /// The circle radius mirrors `RepairStroke.pixelRadius` (short image edge), so
     /// the guide matches the mask footprint instead of a per-axis ellipse.
+    /// The new interface shows a stroke until its result is there, never on top of it.
+    private var showsAppliedStrokes: Bool { !AtelierTheme.isWorkspace || model.previewBusy }
+
     private func repairOverlay(_ size: CGSize) -> some View {
         Canvas { context, canvasSize in
             func drawStroke(_ stroke: RepairStroke, color: Color, opacity: Double) {
+                let isPlain = AtelierTheme.isWorkspace
                 let radius = max(1.5, CGFloat(stroke.radius) * min(canvasSize.width, canvasSize.height))
                 guard let first = stroke.points.first else { return }
                 var path = Path()
@@ -470,11 +474,12 @@ struct PhotoCanvas: View {
                 for point in stroke.points.dropFirst() {
                     path.addLine(to: screen(point, size: canvasSize))
                 }
-                context.stroke(path, with: .color(color.opacity(opacity)),
+                if isPlain && stroke.points.count == 1 { path.addLine(to: screen(first, size: canvasSize)) }
+                context.stroke(path, with: .color(isPlain ? .white.opacity(0.35) : color.opacity(opacity)),
                                style: StrokeStyle(lineWidth: radius * 2,
                                                   lineCap: .round, lineJoin: .round,
-                                                  dash: [radius * 2 + 2, radius * 2 + 2]))
-                if stroke.points.count == 1 {
+                                                  dash: isPlain ? [] : [radius * 2 + 2, radius * 2 + 2]))
+                if stroke.points.count == 1 && !isPlain {
                     let center = screen(first, size: canvasSize)
                     context.stroke(Path(ellipseIn: CGRect(x: center.x - radius,
                                                           y: center.y - radius,
@@ -483,7 +488,7 @@ struct PhotoCanvas: View {
                                    with: .color(color.opacity(opacity)), lineWidth: 1)
                 }
             }
-            for stroke in model.repairBrushSettings.strokes {
+            for stroke in showsAppliedStrokes ? model.repairBrushSettings.strokes : [] {
                 let color: Color = stroke.mode == .heal ? .orange : .cyan
                 drawStroke(stroke, color: color, opacity: 0.45)
             }
@@ -548,7 +553,7 @@ struct PhotoCanvas: View {
                                    with: .color(color.opacity(0.6)), lineWidth: 1)
                 }
             }
-            for stroke in model.liquifySettings.strokes {
+            for stroke in showsAppliedStrokes ? model.liquifySettings.strokes : [] {
                 drawStroke(stroke, color: .white.opacity(0.55))
             }
             if let draft = model.liquifyDraftStroke {

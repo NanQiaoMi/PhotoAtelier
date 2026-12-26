@@ -144,6 +144,7 @@ private struct EditToolbar: View {
                 interface.compare.toggle()
             }
             IconButton("1.magnifyingglass", "原尺寸检查", isOn: false) { model.openNativeInspection() }
-        }.disabled(!hasPhoto || previewing.previewBusy && !interface.compare)
+                .disabled(previewing.previewBusy)
+        }.disabled(!hasPhoto)
     }
 }

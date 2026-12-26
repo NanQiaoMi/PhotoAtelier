@@ -33,7 +33,7 @@ struct WorkspaceView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .overlay(alignment: .bottom) { StatusToast(model: model).padding(.bottom, 100) }
+        .overlay(alignment: .top) { StatusToast(model: model).padding(.top, 90) }
         .ignoresSafeArea(.container, edges: .top)
         .background(AtelierPalette.background)
         .foregroundColor(AtelierPalette.ink)

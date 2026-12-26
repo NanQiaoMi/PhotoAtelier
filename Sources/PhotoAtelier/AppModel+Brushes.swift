@@ -107,14 +107,14 @@ extension AppModel {
         if liquifyBrushActive {
             cancelLiquifyStroke()
             liquifyBrushActive = false
-            status = "已退出手动液化画笔。"
+            if !AtelierTheme.isWorkspace { status = "已退出手动液化画笔。" }
         } else {
             cancelMaskInteraction()
             selectedMask = nil
             repairBrushActive = false
             cancelRepairStroke()
             liquifyBrushActive = true
-            status = "手动液化画笔已开启（\(liquifyBrushMode.title)）；在画布拖动绘制，松开后应用预览，⌘Z 可撤销整笔。"
+            if !AtelierTheme.isWorkspace { status = "手动液化画笔已开启（\(liquifyBrushMode.title)）；在画布拖动绘制，松开后应用预览，⌘Z 可撤销整笔。" }
         }
     }
 
@@ -234,7 +234,7 @@ extension AppModel {
             cancelRepairStroke()
             repairBrushActive = false
             repairSamplingCloneSource = false
-            status = "已退出修复画笔。"
+            if !AtelierTheme.isWorkspace { status = "已退出修复画笔。" }
         } else {
             cancelMaskInteraction()
             selectedMask = nil
@@ -242,9 +242,10 @@ extension AppModel {
             liquifyBrushActive = false
             repairBrushActive = true
             repairSamplingCloneSource = repairBrushMode == .clone && repairCloneSource == nil
-            status = repairBrushMode == .heal
+            // The canvas says how to use it in the new interface.
+            if !AtelierTheme.isWorkspace { status = repairBrushMode == .heal
                 ? "修复画笔已开启（启发式修补，非生成式）：在画布拖动涂抹，松开后应用 1 笔，⌘Z 可撤销整笔。"
-                : "仿制画笔已开启：先设置来源点，再拖动涂抹；松开后应用 1 笔，⌘Z 可撤销整笔。"
+                : "仿制画笔已开启：先设置来源点，再拖动涂抹；松开后应用 1 笔，⌘Z 可撤销整笔。" }
         }
     }
 
