@@ -19,6 +19,7 @@ struct ColorToolsPanel: View {
     @State private var curveChannel: CurveChannel = .luminance
     @State private var selectedCurvePoint: Int?
     @State private var hslBand: HSLBand = .red
+    @State private var gradingZone = GradingZone.shadows
     @State private var levelsChannel: LevelsChannel = .master
     @State private var selectiveBand: SelectiveColorBand = .red
     @State private var calibrationPrimary: CalibrationPrimary = .red
@@ -43,15 +44,96 @@ struct ColorToolsPanel: View {
     private var activeRecipeLabel: String { model.hasActiveGradeTools ? "v34" : "v11" }
 
     var body: some View {
+        if AtelierTheme.isWorkspace { workspaceBody } else { classicBody }
+    }
+
+    private var workspaceBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("调色工具 · 色阶 / 可选颜色 / 校准", systemImage: "slider.horizontal.3")
-                .font(.atelier(.body, weight: .medium))
-                .foregroundColor(AtelierPalette.ink)
-                .padding(.bottom, 10)
+            PanelSection("曲线", isModified: colorTools.curves != nil && colorTools.curves != ColorCurveSettings(),
+                         reset: { model.updateColorTools { $0.curves = nil } }) { curveSection }
+            PanelSection("分色调整", isModified: HSLBand.allCases.contains { !hslAdjustment($0).isNeutral },
+                         reset: { model.updateColorTools { $0.hsl = nil } }) { hslSection }
+            PanelSection("颜色分级", isModified: colorTools.grading != nil && colorTools.grading != ColorGradingSettings(),
+                         reset: { model.updateColorTools { $0.grading = nil } }) { wheelsSection }
+            PanelSection("色阶", isModified: LevelsChannel.allCases.contains { !levelsCurve($0).isNeutral },
+                         reset: { model.updateGradeTools("gradeTools.levels") { $0.levels = nil } }) { levelsSection }
+            PanelSection("可选颜色", isModified: SelectiveColorBand.allCases.contains { !selectiveAdjustment($0).isNeutral },
+                         reset: { model.updateGradeTools("gradeTools.selectiveColor") { $0.selectiveColor = nil } }) {
+                selectiveColorSection
+            }
+            PanelSection("三原色校准", isModified: CalibrationPrimary.allCases.contains { !calibrationAdjustment($0).isNeutral },
+                         reset: { model.updateGradeTools("gradeTools.calibration") { $0.calibration = nil } }) {
+                calibrationSection
+            }
+            PanelSection("暗角与色差", isModified: lensEffects != LensEffectsSettings(),
+                         reset: { model.adjustments.lensEffects = nil }) { lensSection }
+        }
+        .onChange(of: curveChannel) { _ in selectedCurvePoint = nil }
+    }
+
+    private enum GradingZone: String, CaseIterable, Identifiable {
+        case shadows, midtones, highlights, global
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .shadows: return "阴影"
+            case .midtones: return "中间调"
+            case .highlights: return "高光"
+            case .global: return "全局"
+            }
+        }
+        var path: WritableKeyPath<ColorGradingSettings, ColorGradingWheel> {
+            switch self {
+            case .shadows: return \.shadows
+            case .midtones: return \.midtones
+            case .highlights: return \.highlights
+            case .global: return \.global
+            }
+        }
+    }
+
+    /// Wheels set hue and saturation together; the sliders below refine the chosen one.
+    private var wheelsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ForEach(GradingZone.allCases) { zone in
+                    VStack(spacing: 6) {
+                        ColorWheel(hue: gradingBinding(zone.path, \.hueDegrees),
+                                   saturation: gradingBinding(zone.path, \.saturation),
+                                   onStart: { gradingZone = zone })
+                        Text(zone.title).font(.atelier(.caption))
+                            .foregroundColor(gradingZone == zone ? AtelierPalette.ink : AtelierPalette.muted)
+                    }
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+                    .onTapGesture { gradingZone = zone }
+                }
+            }.padding(.bottom, 4)
+            AdjustmentSlider(title: "色相", value: gradingBinding(gradingZone.path, \.hueDegrees), range: 0...360, suffix: "°")
+            AdjustmentSlider(title: "饱和度", value: gradingBinding(gradingZone.path, \.saturation), range: 0...1, percent: true)
+            AdjustmentSlider(title: "亮度", value: gradingBinding(gradingZone.path, \.luminance), range: -1...1, percent: true)
+            AdjustmentSlider(title: "平衡", value: Binding(
+                get: { colorTools.grading?.balance ?? 0 },
+                set: { value in
+                    model.updateColorTools { tools in
+                        var grading = tools.grading ?? ColorGradingSettings()
+                        grading.balance = value
+                        tools.grading = grading
+                    }
+                }), range: -1...1, percent: true)
+        }
+    }
+
+    private var classicBody: some View {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
+            PanelTitle {
+                Label("调色工具 · 色阶 / 可选颜色 / 校准", systemImage: "slider.horizontal.3")
+                    .font(.atelier(.body, weight: .medium))
+                    .foregroundColor(AtelierPalette.ink)
+                    .classicPadding(.bottom, 10)
+            }
             Text("曲线 / HSL 8 色相带 / 三色轮颜色分级 / 色阶 / 可选颜色 / 三原色校准 / 镜头暗角与横向色差。色阶在显示编码 sRGB 上应用，其余色彩工具在 OKLab 上工作；暗角与色差是显示尺度近似。这是启发式调色工具，不是商业级色彩科学；合成测试只验证算法契约，未做真实照片审美验收。")
-                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 12)
+                .hintText(4)
+                .classicPadding(.bottom, 12)
             HStack(spacing: 8) {
                 Circle()
                     .fill(isActive ? AtelierPalette.accent : AtelierPalette.muted.opacity(0.4))
@@ -61,11 +143,11 @@ struct ColorToolsPanel: View {
                 Spacer(minLength: 0)
                 Button("归零") { model.resetAllColorTools() }
                     .font(.atelier(.label)).buttonStyle(.plain)
-                    .foregroundColor(isActive ? AtelierPalette.accent : AtelierPalette.muted)
+                    .foregroundColor(isActive ? AtelierPalette.link : AtelierPalette.muted)
                     .disabled(model.batchRunning || !isActive)
-            }.padding(.bottom, 14)
+            }.classicPadding(.bottom, 14)
 
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
                 curveSection
                 PanelSeparator()
                 hslSection
@@ -83,8 +165,7 @@ struct ColorToolsPanel: View {
                 lensSection
                 PanelSeparator()
                 Text("限制：曲线 2–16 个控制点、PCHIP 单调插值无过冲；HSL 8 带为均匀 OKLab 色相分区（±45° 余弦窗），低彩度像素受中性保护；分级按 OKLab 亮度分区并夹取色度/亮度偏移。色阶先主通道后 R/G/B，端点在显示 sRGB 上钳制；可选颜色用 OKLab 色相/彩度/明度权重做相对 CMYK 偏移；校准按线性 RGB 三原色影响力旋转色相并缩放彩度。暗角/色差为显示近似且有幅度上限。用工具栏「前后对比」查看差异。")
-                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                    .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                    .hintText(4)
             }
         }
         .onChange(of: curveChannel) { _ in selectedCurvePoint = nil }
@@ -93,16 +174,13 @@ struct ColorToolsPanel: View {
     // MARK: - Curves
 
     private var curveSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "曲线", icon: "chart.xyaxis.line")
             Text("选中通道后拖动控制点调整；点击曲线空白处添加控制点，2–16 个点，X 轴严格递增。亮度曲线在 RGB 通道曲线之后按 Rec.709 亮度缩放。")
                 .hintText()
-                .padding(.bottom, 8)
-            Picker("曲线通道", selection: $curveChannel) {
-                ForEach(CurveChannel.allCases) { channel in
-                    Text(channel.title).tag(channel)
-                }
-            }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 8)
+                .classicPadding(.bottom, 8)
+            PanelPicker("曲线通道", selection: $curveChannel,
+                        options: CurveChannel.allCases.map { ($0, $0.title) }, isSegmented: true).pickerStyle(.segmented).labelsHidden().classicPadding(.bottom, 8)
             CurveGraph(points: displayedCurvePoints,
                        lut: displayedCurveLUT,
                        selectedIndex: $selectedCurvePoint,
@@ -127,8 +205,8 @@ struct ColorToolsPanel: View {
                 Button("删除点") { deleteSelectedCurvePoint() }
                     .disabled(selectedCurvePoint == nil || displayedCurvePoints.count <= 2)
             }.font(.atelier(.caption)).buttonStyle(.plain)
-                .foregroundColor(AtelierPalette.accent)
-                .padding(.top, 8)
+                .foregroundColor(AtelierPalette.link)
+                .classicPadding(.top, 8)
         }
     }
 
@@ -216,11 +294,11 @@ struct ColorToolsPanel: View {
     // MARK: - HSL
 
     private var hslSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "HSL · 8 色相带", icon: "circle.hexagongrid")
             Text("色相带按 OKLab 色相角每 45° 分区（0°=红带中心），带间余弦平滑过渡；低彩度像素受中性保护。")
                 .hintText()
-                .padding(.bottom, 8)
+                .classicPadding(.bottom, 8)
             HStack(spacing: 4) {
                 ForEach(HSLBand.allCases, id: \.self) { band in
                     Button {
@@ -245,7 +323,7 @@ struct ColorToolsPanel: View {
                         .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                     }.buttonStyle(.plain)
                 }
-            }.padding(.bottom, 10)
+            }.classicPadding(.bottom, 10)
             let adjustment = hslAdjustment(hslBand)
             AdjustmentSlider(title: "色相偏移",
                              value: hslBinding(\.hueShiftDegrees), range: -180...180,
@@ -258,7 +336,7 @@ struct ColorToolsPanel: View {
                 Spacer()
                 Button("重置本带") { setHSLBand(HSLBandAdjustment()) }
                     .font(.atelier(.caption)).buttonStyle(.plain)
-                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.accent)
+                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.link)
                     .disabled(adjustment.isNeutral)
             }
         }
@@ -301,11 +379,11 @@ struct ColorToolsPanel: View {
     // MARK: - Grading
 
     private var gradingSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "颜色分级 · 三色轮", icon: "circle.grid.2x2")
             Text("按 OKLab 亮度在阴影/中间调/高光之间平滑分配色轮权重；balance 移动三个亮度枢轴。端点受保护，色度与亮度偏移有限幅。")
                 .hintText()
-                .padding(.bottom, 10)
+                .classicPadding(.bottom, 10)
             gradingWheel("阴影", keyPath: \.shadows)
             gradingWheel("中间调", keyPath: \.midtones)
             gradingWheel("高光", keyPath: \.highlights)
@@ -326,7 +404,7 @@ struct ColorToolsPanel: View {
     private func gradingWheel(_ title: String,
                               keyPath: WritableKeyPath<ColorGradingSettings, ColorGradingWheel>) -> some View {
         let wheel = gradingWheelValue(keyPath)
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             HStack(spacing: 7) {
                 Circle()
                     .fill(Color(hue: wheel.hueDegrees / 360,
@@ -339,7 +417,7 @@ struct ColorToolsPanel: View {
                                                        wheel.hueDegrees, wheel.saturation * 100))
                     .font(.atelier(.micro, design: .monospaced))
                     .foregroundColor(AtelierPalette.muted)
-            }.padding(.bottom, 4)
+            }.classicPadding(.bottom, 4)
             AdjustmentSlider(title: "色相",
                              value: gradingBinding(keyPath, \.hueDegrees), range: 0...360,
                              suffix: "°")
@@ -374,16 +452,13 @@ struct ColorToolsPanel: View {
     // MARK: - Levels
 
     private var levelsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "色阶", icon: "slider.vertical.3")
             Text("先在显示编码 sRGB 上应用主通道，再依次应用红/绿/蓝单通道。黑场及以下为 0，白场及以上为 1；gamma 大于 1 提亮中间调，小于 1 压暗中间调。")
                 .hintText()
-                .padding(.bottom, 8)
-            Picker("色阶通道", selection: $levelsChannel) {
-                ForEach(LevelsChannel.allCases) { channel in
-                    Text(channel.title).tag(channel)
-                }
-            }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 9)
+                .classicPadding(.bottom, 8)
+            PanelPicker("色阶通道", selection: $levelsChannel,
+                        options: LevelsChannel.allCases.map { ($0, $0.title) }, isSegmented: true).pickerStyle(.segmented).labelsHidden().classicPadding(.bottom, 9)
 
             let curve = levelsCurve(levelsChannel)
             AdjustmentSlider(title: "黑场", value: levelsBinding(\.blackPoint),
@@ -396,7 +471,7 @@ struct ColorToolsPanel: View {
                 Spacer()
                 Button("重置本通道") { model.resetLevelsChannel(levelsChannel) }
                     .font(.atelier(.caption)).buttonStyle(.plain)
-                    .foregroundColor(curve.isNeutral ? AtelierPalette.muted : AtelierPalette.accent)
+                    .foregroundColor(curve.isNeutral ? AtelierPalette.muted : AtelierPalette.link)
                     .disabled(model.batchRunning || curve.isNeutral)
             }
         }
@@ -423,11 +498,11 @@ struct ColorToolsPanel: View {
     // MARK: - Selective color
 
     private var selectiveColorSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "可选颜色 · 9 色带", icon: "circle.hexagongrid.fill")
             Text("彩色带按 OKLab 色相距离选取，白/中性/黑按明度并只作用于低彩度像素；因此中性像素不会被彩色带误伤。CMYK 为相对调整：负值收回当前油墨，正值继续增加。")
                 .hintText()
-                .padding(.bottom, 8)
+                .classicPadding(.bottom, 8)
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3),
                       spacing: 4) {
@@ -454,7 +529,7 @@ struct ColorToolsPanel: View {
                         .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                     }.buttonStyle(.plain)
                 }
-            }.padding(.bottom, 10)
+            }.classicPadding(.bottom, 10)
 
             let adjustment = selectiveAdjustment(selectiveBand)
             AdjustmentSlider(title: "青色", value: selectiveBinding(\.cyan),
@@ -469,7 +544,7 @@ struct ColorToolsPanel: View {
                 Spacer()
                 Button("重置本带") { model.resetSelectiveColorBand(selectiveBand) }
                     .font(.atelier(.caption)).buttonStyle(.plain)
-                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.accent)
+                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.link)
                     .disabled(model.batchRunning || adjustment.isNeutral)
             }
         }
@@ -512,16 +587,13 @@ struct ColorToolsPanel: View {
     // MARK: - Calibration
 
     private var calibrationSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "校准 · 三原色", icon: "camera.filters")
             Text("按线性 RGB 的正通道占比计算三原色影响力。色相在 OKLab 中旋转，正值方向为红→黄、绿→青、蓝→洋红；饱和度缩放 OKLab 彩度，-100% 可移除该原色贡献。")
                 .hintText()
-                .padding(.bottom, 8)
-            Picker("校准原色", selection: $calibrationPrimary) {
-                ForEach(CalibrationPrimary.allCases) { primary in
-                    Text(primary.title).tag(primary)
-                }
-            }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 9)
+                .classicPadding(.bottom, 8)
+            PanelPicker("校准原色", selection: $calibrationPrimary,
+                        options: CalibrationPrimary.allCases.map { ($0, $0.title) }, isSegmented: true).pickerStyle(.segmented).labelsHidden().classicPadding(.bottom, 9)
 
             let adjustment = calibrationAdjustment(calibrationPrimary)
             AdjustmentSlider(title: "色相", value: calibrationBinding(\.hue),
@@ -530,12 +602,12 @@ struct ColorToolsPanel: View {
                              range: -1...1, neutral: 0, percent: true, signed: false)
             Text("当前方向：\(calibrationPrimary.positiveHueDescription)")
                 .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted)
-                .padding(.bottom, 6)
+                .classicPadding(.bottom, 6)
             HStack {
                 Spacer()
                 Button("重置本原色") { model.resetCalibrationPrimary(calibrationPrimary) }
                     .font(.atelier(.caption)).buttonStyle(.plain)
-                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.accent)
+                    .foregroundColor(adjustment.isNeutral ? AtelierPalette.muted : AtelierPalette.link)
                     .disabled(model.batchRunning || adjustment.isNeutral)
             }
         }
@@ -564,19 +636,19 @@ struct ColorToolsPanel: View {
     // MARK: - Lens effects
 
     private var lensSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "镜头效果 · 暗角 / 色差", icon: "camera.aperture")
             Text("暗角是径向增益（正值压暗角落、负值提亮，中心不变）；横向色差只沿径向移动红/蓝通道，绿通道与几何不变。两者都是显示近似，不是物理镜头标定。")
                 .hintText()
-                .padding(.bottom, 10)
+                .classicPadding(.bottom, 10)
             AdjustmentSlider(title: "暗角强度", value: lensBinding(\.vignetteAmount),
                              range: -1...1, percent: true)
             AdjustmentSlider(title: "暗角中点", value: lensBinding(\.vignetteMidpoint),
-                             range: 0...1, percent: true)
+                             range: 0...1, neutral: AtelierTheme.neutral(LensEffectsSettings().vignetteMidpoint), percent: true)
             AdjustmentSlider(title: "暗角羽化", value: lensBinding(\.vignetteFeather),
-                             range: 0...1, percent: true)
+                             range: 0...1, neutral: AtelierTheme.neutral(LensEffectsSettings().vignetteFeather), percent: true)
             AdjustmentSlider(title: "暗角圆度", value: lensBinding(\.vignetteRoundness),
-                             range: 0...1, percent: true)
+                             range: 0...1, neutral: AtelierTheme.neutral(LensEffectsSettings().vignetteRoundness), percent: true)
             AdjustmentSlider(title: "红色差", value: lensBinding(\.chromaticAberrationRed),
                              range: -1...1, percent: true)
             AdjustmentSlider(title: "蓝色差", value: lensBinding(\.chromaticAberrationBlue),
@@ -704,5 +776,45 @@ private struct CurveGraph: View {
             }
         }
         return best?.index
+    }
+}
+
+/// Angle is the hue, distance from the centre the saturation.
+private struct ColorWheel: View {
+    @Binding var hue: Double
+    @Binding var saturation: Double
+    let onStart: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let radius = min(geometry.size.width, geometry.size.height) / 2
+            let angle = hue * .pi / 180
+            ZStack {
+                Circle().fill(AngularGradient(colors: stride(from: 0.0, through: 360, by: 30).map {
+                    Color(hue: $0 / 360, saturation: 0.75, brightness: 0.85)
+                }, center: .center))
+                Circle().fill(RadialGradient(colors: [AtelierPalette.raised, AtelierPalette.raised.opacity(0)],
+                                             center: .center, startRadius: 0, endRadius: radius))
+                Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                Circle().strokeBorder(.white, lineWidth: 1.5).background(Circle().fill(.black.opacity(0.25)))
+                    .frame(width: 9, height: 9)
+                    .offset(x: cos(angle) * saturation * (radius - 5), y: sin(angle) * saturation * (radius - 5))
+            }
+            .frame(width: radius * 2, height: radius * 2)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                onStart()
+                let x = drag.location.x - radius, y = drag.location.y - radius
+                let distance = (x * x + y * y).squareRoot()
+                // Close to the centre means no tint; keep the hue for the next move.
+                saturation = distance < 3 ? 0 : min(1, Double(distance / max(1, radius - 5)))
+                if distance >= 3 {
+                    let degrees = Double(atan2(y, x)) * 180 / .pi
+                    hue = degrees < 0 ? degrees + 360 : degrees
+                }
+            })
+        }
+        .aspectRatio(1, contentMode: .fit).frame(maxWidth: 62)
+        .help("拖动选择颜色和浓度，拖回中心取消").accessibilityHidden(true)
     }
 }

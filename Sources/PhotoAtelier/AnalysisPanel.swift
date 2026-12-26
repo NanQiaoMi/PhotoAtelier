@@ -79,7 +79,7 @@ struct AnalysisPanel: View {
                     if let safety = proposal.safety { safetyDetails(safety) }
                     Button("继续微调参数", action: editParameters).font(.atelier(.body))
                     Text("批处理按每张照片重新分析，再叠加当前手动微调。LUT、几何与蒙版按当前配方应用。")
-                        .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                        .hintText(4)
                     Button("改为统一手动参数") { model.useManualParameters() }.font(.atelier(.caption))
                 }
             } else {
@@ -87,7 +87,7 @@ struct AnalysisPanel: View {
                     .font(.atelier(.label)).foregroundColor(AtelierPalette.accent).lineSpacing(5)
             }
             Text("方案沿用用户选择的白平衡模式与手动冷暖，已开启的自动白平衡仍会调整颜色。依据评分不表示照片一定更好。阈值检查仅覆盖自动基础增量，后续手调、LUT 和局部叠加请继续前后对比。")
-                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .hintText(4)
             DisclosureGroup("拍摄与文件信息") {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(analysis.metadata) { item in
@@ -118,7 +118,7 @@ struct AnalysisPanel: View {
             metric("新增高光越界 / 黑位", String(format: "%.2f%% / %.2f%%",
                 value.introducedHighlightFraction * 100, value.introducedShadowFraction * 100))
             Text(value.summary).font(.atelier(.caption)).lineSpacing(3)
-            Text(value.scope).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
+            Text(value.scope).hintText(3)
         }.padding(10).background(AtelierPalette.raised.opacity(0.5)).cornerRadius(AtelierRadius.medium)
     }
 
@@ -174,7 +174,7 @@ struct AnalysisPanel: View {
                 ? "位置提示概括画面不同位置的色彩与明暗。"
                 : "画面线索：\(sceneLabels.joined(separator: "、"))。"
             Text("\(sceneContext)区域提示不代表主体或物体的边界。")
-                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
+                .hintText(3)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -16,6 +16,8 @@ struct PhotoCanvas: View {
     @ObservedObject var model: AppModel
     let compare: Bool
     @Binding var split: Double
+    /// The new interface shows selections only while they are being worked on.
+    var showsMasks = true
     @State private var draft: [MaskPoint] = []
     @State private var dragAction: CanvasDragAction?
     @State private var dragStartPoint: MaskPoint?
@@ -85,37 +87,58 @@ struct PhotoCanvas: View {
         }
     }
 
+    @ViewBuilder private var zoomControls: some View {
+        IconButton("minus.magnifyingglass", "缩小", isOn: false) {
+            zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero }
+        }.disabled(zoom <= 1)
+        Button { zoom = 1; pan = .zero; panOrigin = .zero } label: {
+            Text(zoom > 1 ? "\(Int(zoom * 100))%" : "适合").font(.atelier(.caption)).monospacedDigit()
+                .frame(width: 40, height: 26).contentShape(Rectangle())
+        }.help("适合窗口")
+        IconButton("plus.magnifyingglass", "放大", isOn: false) { zoom = min(6, zoom * 1.5) }.disabled(zoom >= 6)
+        if model.portraitFaceStatus.detectedFaceCount > 0 {
+            IconButton("face.dashed", zoom > 1.25 ? "回到整张照片" : "放大面部", isOn: zoom > 1.25) { focusOnPrimaryFace() }
+            IconButton("viewfinder", "显示五官位置", isOn: model.showFaceLandmarksHUD) {
+                model.showFaceLandmarksHUD.toggle()
+            }
+        }
+    }
+
+    @ViewBuilder private var classicZoomControls: some View {
+        Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.atelier(.caption)) }
+        if model.portraitFaceStatus.detectedFaceCount > 0 {
+            Button { focusOnPrimaryFace() } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "face.dashed")
+                    Text(zoom > 1.25 ? "还原" : "面部").font(.atelier(.caption))
+                }
+                .foregroundColor(zoom > 1.25 ? AtelierPalette.accent : AtelierPalette.muted)
+            }
+            .help(zoom > 1.25 ? "还原为适合窗口视图" : "一键智能缩放居中至面部区域，便于精细对比微雕细节")
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    model.showFaceLandmarksHUD.toggle()
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
+                    Text("五官").font(.atelier(.caption))
+                }
+                .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
+            }
+            .help("开启/关闭面部关键五官定位网格高亮")
+        }
+        Button { zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero } } label: { Image(systemName: "minus") }
+        Text("\(Int(zoom * 100))%").font(.atelier(.caption, design: .monospaced)).frame(width: 37)
+        Button { zoom = min(6, zoom * 1.5) } label: { Image(systemName: "plus") }
+    }
+
     private var canvasControls: some View {
         VStack {
             Spacer()
             HStack(spacing: 5) {
-                Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.atelier(.caption)) }
-                if model.portraitFaceStatus.detectedFaceCount > 0 {
-                    Button { focusOnPrimaryFace() } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: "face.dashed")
-                            Text(zoom > 1.25 ? "还原" : "面部").font(.atelier(.caption))
-                        }
-                        .foregroundColor(zoom > 1.25 ? AtelierPalette.accent : AtelierPalette.muted)
-                    }
-                    .help(zoom > 1.25 ? "还原为适合窗口视图" : "一键智能缩放居中至面部区域，便于精细对比微雕细节")
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            model.showFaceLandmarksHUD.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
-                            Text("五官").font(.atelier(.caption))
-                        }
-                        .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
-                    }
-                    .help("开启/关闭面部关键五官定位网格高亮")
-                }
-                Button { zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero } } label: { Image(systemName: "minus") }
-                Text("\(Int(zoom * 100))%").font(.atelier(.caption, design: .monospaced)).frame(width: 37)
-                Button { zoom = min(6, zoom * 1.5) } label: { Image(systemName: "plus") }
+                if AtelierTheme.isWorkspace { zoomControls } else { classicZoomControls }
                 Spacer()
                 if model.pickingMaskColor {
                     Label("点击照片取样颜色", systemImage: "eyedropper")
@@ -141,7 +164,8 @@ struct PhotoCanvas: View {
                     Text("拖动查看前后变化").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
             }.buttonStyle(.plain).foregroundColor(AtelierPalette.muted)
-                .padding(.horizontal, 21).padding(.bottom, 11)
+                .padding(.horizontal, AtelierTheme.isWorkspace ? 14 : 21)
+                .padding(.bottom, AtelierTheme.isWorkspace ? 6 : 11)
         }
     }
 
@@ -166,7 +190,7 @@ struct PhotoCanvas: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .background(.black)
-                .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
+                .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
                 .contentShape(Rectangle())
             )
         }
@@ -177,7 +201,7 @@ struct PhotoCanvas: View {
             ZStack(alignment: .topLeading) {
                 Image(nsImage: after).resizable().frame(width: size.width, height: size.height)
 
-                if model.showMaskCoverage, let coverage = model.maskOverlayImage {
+                if showsMasks, model.showMaskCoverage, let coverage = model.maskOverlayImage {
                     Image(nsImage: coverage).resizable().interpolation(.high)
                         .frame(width: size.width, height: size.height)
                         .opacity(min(1, max(0, model.maskOverlayOpacity)))
@@ -205,7 +229,7 @@ struct PhotoCanvas: View {
                     faceLandmarksOverlay(size)
                 }
 
-                if model.showMaskOverlay && (!comparisonVisible || model.maskInteractionActive) {
+                if showsMasks && model.showMaskOverlay && (!comparisonVisible || model.maskInteractionActive) {
                     maskOutlines(size)
                 }
                 if !draft.isEmpty { draftOutline(size) }
@@ -215,7 +239,7 @@ struct PhotoCanvas: View {
             }
             .frame(width: size.width, height: size.height)
             .background(.black)
-            .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
+            .shadow(color: .black.opacity(AtelierTheme.isWorkspace ? 0 : 0.3), radius: 18, x: 0, y: 8)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)
                 .onChanged { event in handleDragChanged(event, size: size) }

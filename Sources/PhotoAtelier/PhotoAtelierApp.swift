@@ -67,7 +67,7 @@ struct PhotoAtelierApp: App {
     @StateObject private var model = AppModel.shared
     var body: some Scene {
         WindowGroup("光屿 · Photo Atelier") {
-            ContentView(model: model)
+            RootView(model: model, interface: model.interface)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1120, minHeight: 740)
                 .onAppear { SmokeHarness.startIfRequested(model: model) }
@@ -75,6 +75,7 @@ struct PhotoAtelierApp: App {
         .defaultSize(width: 1400, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            WorkspaceCommands(model: model, interface: model.interface)
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销\(model.undoTitle ?? "")") { model.undo() }
                     .keyboardShortcut("z", modifiers: [.command])

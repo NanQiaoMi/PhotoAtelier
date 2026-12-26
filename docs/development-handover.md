@@ -227,9 +227,15 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   ReferenceColorMatch / LUT* / OutputGamut / LensCorrection
   PreviewAnalysisCache/ProcessingProfile.swift # P4-1 预览检测缓存；P4-0 阶段计时
 Sources/PhotoAtelier/       # SwiftUI app
-  ContentView.swift         # 主布局：左侧库、预览、presetShelf、右侧 inspector
+  WorkspaceView.swift       # 新界面框架：顶栏、照片条、照片列表、提示（ADR-021，默认关闭）
+  Cull/Edit/DeliverWorkspace.swift # 新界面的选片、修图、交付工作区
+  EditPanels.swift          # 新界面的光线色彩、风格面板与可拖动直方图
+  Kit.swift                 # 新界面控件：分组、滑杆、开关、下拉、分段、按钮
+  WorkspaceCommands.swift   # “工作区”菜单与选片单键快捷键
+  ContentView.swift         # 旧界面主布局；其组成部分在 LibraryViews/BasicInspector/ExportInspector/StatusViews/PreviewToolbar
+  EditorLifecycle.swift     # 两套界面共用：重新渲染、离开面板时收起画笔、弹窗
   AppModel.swift            # 模型主体：持有各存储对象、队列与缓存、初始化
-  AppStores.swift           # 状态：资料库/编辑/画布工具/预览/交付五个存储对象（ADR-020）
+  AppStores.swift           # 状态：资料库/编辑/画布工具/预览/交付/界面六个存储对象（ADR-020、ADR-021）
   AppModel+State.swift      # 过渡用转发层，旧界面删除后一并删除
   AppModel+*.swift          # 按职责分组的命令：导入、索引、选片、预览、分析、撤销、蒙版、画笔、人像、交付等
   DesignSystem.swift        # 颜色、字号、圆角的唯一来源

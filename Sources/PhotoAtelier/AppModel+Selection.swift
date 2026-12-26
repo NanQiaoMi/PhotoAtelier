@@ -9,6 +9,20 @@ extension AppModel {
         selectPhotoInternal(photo, updateMultiSelect: true)
     }
 
+    /// A click selects a photo; with Command it adds or removes one.
+    func handlePhotoClick(_ photo: PhotoItem) {
+        if NSEvent.modifierFlags.contains(.command) { togglePhotoSelection(photo) } else { selectPhoto(photo) }
+    }
+
+    /// Selects the photo before or after the current one, as listed on screen.
+    func selectAdjacentPhoto(by offset: Int) {
+        let visible = visiblePhotos
+        guard !visible.isEmpty else { return }
+        guard let index = visible.firstIndex(where: { $0.id == selectedID }) else { return selectPhoto(visible[0]) }
+        let target = min(visible.count - 1, max(0, index + offset))
+        if target != index { selectPhoto(visible[target]) }
+    }
+
     func togglePhotoSelection(_ photo: PhotoItem) {
         if selectedIDs.contains(photo.id) {
             selectedIDs.remove(photo.id)
@@ -73,8 +87,9 @@ extension AppModel {
     func loadThumbnail(_ item: PhotoItem) {
         guard thumbnails[item.id] == nil, !thumbnailPending.contains(item.id) else { return }
         thumbnailPending.insert(item.id)
+        let size = interface.usesWorkspaces ? 420 : 112
         scanQueue.async { [weak self] in
-            let cg = try? PhotoLoader.thumbnail(url: item.url, maxDimension: 112)
+            let cg = try? PhotoLoader.thumbnail(url: item.url, maxDimension: size)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.thumbnailPending.remove(item.id)

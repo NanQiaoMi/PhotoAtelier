@@ -78,6 +78,8 @@ final class AppModel: ObservableObject {
     let tools = CanvasToolStore()
     let previewing = PreviewStore()
     let delivery = DeliveryStore()
+    /// Not forwarded: see `InterfaceStore`.
+    let interface: InterfaceStore
     private var storeChanges: [AnyCancellable] = []
 
     static let shared = AppModel(catalogDirectory: selfTestCatalogDirectory())
@@ -306,6 +308,8 @@ final class AppModel: ObservableObject {
             self.recordUndoLookChange(previousLUT: previous)
             if previous != self.selectedLUT { self.persistLiveVersion() }
         }
+        // The new interface shows larger thumbnails.
+        interface.onLayoutChange = { [weak self] in self?.thumbnails = [:] }
         delivery.onColorSpaceChange = { [weak self] in self?.refreshNativeInspection() }
         let changes = [library.objectWillChange, editing.objectWillChange, tools.objectWillChange,
                        previewing.objectWillChange, delivery.objectWillChange]
@@ -318,6 +322,7 @@ final class AppModel: ObservableObject {
         self.libraryIndex = PhotoLibraryIndex(storageDirectory: catalogDirectory)
         self.libraryRootOverride = libraryRoot
         self.preferences = preferences
+        self.interface = InterfaceStore(preferences: preferences)
         self.rememberedSpaces = preferences.dictionary(forKey: "lutColorSpaces") as? [String: String] ?? [:]
         nativeInspection = NativeInspectionController(queue: previewQueue)
         stylePreviews = StylePreviewController(queue: stylePreviewQueue)

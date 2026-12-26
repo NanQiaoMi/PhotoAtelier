@@ -9,16 +9,15 @@ struct AdaptiveDetailControls: View {
     private var plan: LocalDetailPlan? { model.previewReport.localDetails?.first { $0.maskID == mask.id } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(9)) {
             Toggle("逐图测量并适配细节", isOn: Binding(get: { active.detailAdaptation != nil }, set: { enabled in
                 update { $0.detailAdaptation = enabled ? LocalDetailAdaptation() : nil }
-            })).toggleStyle(.switch).controlSize(.mini)
+            })).toggleStyle(AtelierToggle(.switch)).controlSize(.mini)
             if let adaptation = active.detailAdaptation {
-                Picker("处理方向", selection: Binding(get: { active.detailAdaptation?.intent ?? .automatic }, set: { intent in
+                PanelPicker("处理方向", selection: Binding(get: { active.detailAdaptation?.intent ?? .automatic }, set: { intent in
                     update { $0.detailAdaptation?.intent = intent }
-                })) {
-                    ForEach(LocalDetailIntent.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
+                }),
+                        options: LocalDetailIntent.allCases.map { ($0, $0.title) })
                 AdjustmentSlider(title: "适配强度", value: Binding(get: {
                     active.detailAdaptation?.strength ?? adaptation.strength
                 }, set: { amount in update { $0.detailAdaptation?.strength = amount } }), range: 0...1, percent: true)
@@ -31,13 +30,13 @@ struct AdaptiveDetailControls: View {
                         .foregroundColor(AtelierPalette.muted)
                 }
                 if let plan {
-                    Text("本图方向：\(plan.resolvedIntent.title)").foregroundColor(AtelierPalette.accent)
+                    Text("本图方向：\(plan.resolvedIntent.title)").foregroundColor(AtelierPalette.link)
                     Text(String(format: "平整 %.0f%% · 保留纹理 %.0f%% · 色调均匀 %.0f%%\n噪点减弱 %.0f%% · 纹理增强 %.0f%%",
                         plan.settings.smoothing * 100, plan.settings.textureRetention * 100,
                         plan.settings.toneUniformity * 100, plan.settings.noiseReduction * 100,
                         plan.settings.detailRecovery * 100))
                     DisclosureGroup("测量依据与处理边界") {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: AtelierTheme.spacing(6)) {
                             ForEach(Array((plan.evidence + plan.warnings).enumerated()), id: \.offset) { _, text in
                                 Text(text).fixedSize(horizontal: false, vertical: true)
                             }

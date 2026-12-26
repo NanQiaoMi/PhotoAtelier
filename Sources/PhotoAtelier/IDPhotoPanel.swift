@@ -26,19 +26,41 @@ struct IDPhotoPanel: View {
     private var report: CertificatePhotoReport? { model.previewReport.certificatePhoto }
 
     var body: some View {
+        if AtelierTheme.isWorkspace { workspaceBody } else { classicBody }
+    }
+
+    private var workspaceBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("证件照 / 换背景 v1", systemImage: "person.crop.rectangle")
-                .font(.atelier(.body, weight: .medium))
-                .foregroundColor(AtelierPalette.ink)
-                .padding(.bottom, 10)
+            Toggle("换背景与证件照", isOn: enabledBinding).toggleStyle(AtelierToggle(.switch)).disabled(!canEdit)
+            if isActive { Text(statusText).statusText().padding(.top, 4) }
+            Rectangle().fill(AtelierPalette.line).frame(height: 1).padding(.top, 14)
+            Group {
+                PanelSection("背景", startsOpen: true) { backgroundSection }
+                PanelSection("尺寸与裁剪", startsOpen: true) { sizeSection }
+                PanelSection("阴影与边缘") { shadowSection }
+                PanelSection("打印排版") { printSection }
+            }.disabled(!canEdit || !isActive).opacity(isActive ? 1 : 0.45)
+            PanelSection("背景修复", isModified: model.backdropIsActive, reset: { model.resetBackdrop() }) { backdropSection }
+            Button("重置证件照设置") { model.resetCertificatePhoto() }
+                .disabled(!canEdit || model.adjustments.certificatePhoto == nil).padding(.top, 14)
+        }.onAppear(perform: refreshIfNeeded)
+    }
+
+    private var classicBody: some View {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
+            PanelTitle {
+                Label("证件照 / 换背景 v1", systemImage: "person.crop.rectangle")
+                    .font(.atelier(.body, weight: .medium))
+                    .foregroundColor(AtelierPalette.ink)
+                    .classicPadding(.bottom, 10)
+            }
             Text("本机 Vision 人物分割 + 启发式羽化/去色边 + 纯色/本地图片背景 + 合成阴影；证件照按 300DPI 像素精确裁剪。不是商业级抠图：头发丝、透明衣物、复杂背景与多人重叠不保证；合成测试只验证像素/几何契约，未做真实照片审美验收。")
-                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 10)
+                .hintText(4)
+                .classicPadding(.bottom, 10)
 
             Toggle("启用证件照 / 换背景（v12 配方）", isOn: enabledBinding)
-                .toggleStyle(.switch).controlSize(.mini)
-                .font(.atelier(.body)).padding(.bottom, 10)
+                .toggleStyle(AtelierToggle(.switch)).controlSize(.mini)
+                .font(.atelier(.body)).classicPadding(.bottom, 10)
                 .disabled(!canEdit)
                 .help("关闭为显式中性：不改像素、旧配方路径；开启后整段可以撤销。")
 
@@ -46,111 +68,17 @@ struct IDPhotoPanel: View {
             Group {
             PanelSeparator()
 
-            Group {
-                PanelHeading(title: "背景")
-                Picker("背景来源", selection: backgroundSourceBinding) {
-                    ForEach(CertificateBackgroundSource.allCases) { source in
-                        Text(source.title).tag(source)
-                    }
-                }.font(.atelier(.label))
-                if settings.backgroundSource == .preset {
-                    HStack(spacing: 10) {
-                        ForEach(IDPhotoBackgroundPreset.allCases) { preset in
-                            Button {
-                                model.updateCertificatePhoto { $0.backgroundPreset = preset }
-                            } label: {
-                                Circle()
-                                    .fill(Color(red: preset.color.red,
-                                                green: preset.color.green,
-                                                blue: preset.color.blue))
-                                    .frame(width: 20, height: 20)
-                                    .overlay(Circle().stroke(
-                                        settings.backgroundPreset == preset
-                                            ? AtelierPalette.accent : Color.white.opacity(0.2),
-                                        lineWidth: 1.5))
-                            }
-                            .buttonStyle(.plain)
-                            .help(preset.title)
-                        }
-                        Text(settings.backgroundPreset.title)
-                            .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                        Spacer(minLength: 0)
-                    }.padding(.vertical, 8)
-                } else if settings.backgroundSource == .customColor {
-                    HStack {
-                        ColorPicker("背景颜色", selection: customColorBinding)
-                            .font(.atelier(.label))
-                            .disabled(!canEdit)
-                        Text(settings.customBackground.hexString)
-                            .font(.atelier(.caption, design: .monospaced))
-                            .foregroundColor(AtelierPalette.muted)
-                    }.padding(.vertical, 6)
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button("导入本地背景图片…") { model.importCertificateBackgroundImage() }
-                            .font(.atelier(.label)).buttonStyle(.bordered)
-                            .disabled(!canEdit)
-                        Text(settings.backgroundImagePath?
-                            .split(separator: "/").last.map(String.init) ?? "尚未选择背景图片")
-                            .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                            .lineLimit(1).truncationMode(.middle)
-                        Text("只支持本地图片文件；不联网、不上传。图片按比例裁切填满画面，不拉伸。")
-                            .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted)
-                            .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                    }.padding(.vertical, 6)
-                }
-            }
+            Group { backgroundSection }
             .disabled(!canEdit)
             .opacity(canEdit ? 1 : 0.5)
 
             PanelSeparator()
-            Group {
-                PanelHeading(title: "尺寸与裁剪")
-                Picker("证件照尺寸", selection: sizeBinding) {
-                    Text("不裁剪（仅换背景）").tag(IDPhotoSize?.none)
-                    ForEach(IDPhotoSize.allCases) { size in
-                        Text(size.title).tag(IDPhotoSize?.some(size))
-                    }
-                }.font(.atelier(.label))
-                HStack {
-                    Text("输出像素").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
-                    Spacer(minLength: 0)
-                    Text(pixelLabel).font(.atelier(.caption, design: .monospaced))
-                        .foregroundColor(AtelierPalette.muted)
-                }.padding(.top, 5)
-                Picker("DPI", selection: dpiBinding) {
-                    Text("300 DPI").tag(300.0)
-                    Text("600 DPI").tag(600.0)
-                }.font(.atelier(.label)).padding(.top, 6)
-                Group {
-                    AdjustmentSlider(title: "头部高度比例", value: headHeightBinding, range: 0.40...0.80, percent: true)
-                    AdjustmentSlider(title: "头顶留白", value: headTopMarginBinding, range: 0...0.25, percent: true)
-                    AdjustmentSlider(title: "水平偏移", value: horizontalOffsetBinding, range: -0.3...0.3)
-                    AdjustmentSlider(title: "头部膨胀（发际近似）", value: faceInflateBinding, range: 1.0...1.5, percent: true)
-                }
-                .disabled(settings.size == nil)
-                .opacity(settings.size == nil ? 0.45 : 1)
-                Text("裁剪改变画布尺寸；已有局部蒙版/细节按新 extent 归一化，请复核依赖位置的调整。")
-                    .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted)
-                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-            }
+            Group { sizeSection }
             .disabled(!canEdit)
             .opacity(canEdit ? 1 : 0.5)
 
             PanelSeparator()
-            Group {
-                PanelHeading(title: "阴影与边缘")
-                Toggle("合成投影", isOn: shadowEnabledBinding)
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .font(.atelier(.label))
-                AdjustmentSlider(title: "阴影不透明度", value: shadowOpacityBinding, range: 0...1, percent: true)
-                AdjustmentSlider(title: "阴影模糊", value: shadowBlurBinding, range: 0...0.5, percent: true)
-                    .help("0...0.5 是短边的比例参数；引擎内部按短边 10% 缩放为实际像素半径。")
-                AdjustmentSlider(title: "阴影水平偏移", value: shadowOffsetXBinding, range: -0.3...0.3)
-                AdjustmentSlider(title: "阴影垂直偏移", value: shadowOffsetYBinding, range: -0.3...0.3)
-                AdjustmentSlider(title: "边缘去色边", value: edgeDecontaminationBinding, range: 0...1, percent: true)
-                    .help("启发式去饱和，减轻原背景色在抠图边缘的残留；不是真正的背景色估计。")
-            }
+            Group { shadowSection }
             .disabled(!canEdit)
             .opacity(canEdit ? 1 : 0.5)
 
@@ -165,32 +93,119 @@ struct IDPhotoPanel: View {
             HStack(spacing: 8) {
                 Button("重置证件照设置") { model.resetCertificatePhoto() }
                     .font(.atelier(.label)).buttonStyle(.plain)
-                    .foregroundColor(isActive ? AtelierPalette.accent : AtelierPalette.muted)
+                    .foregroundColor(isActive ? AtelierPalette.link : AtelierPalette.muted)
                     .disabled(!canEdit || model.adjustments.certificatePhoto == nil)
                 Spacer(minLength: 0)
                 Button("重置背景修复") { model.resetBackdrop() }
                     .font(.atelier(.label)).buttonStyle(.plain)
-                    .foregroundColor(model.backdropIsActive ? AtelierPalette.accent : AtelierPalette.muted)
+                    .foregroundColor(model.backdropIsActive ? AtelierPalette.link : AtelierPalette.muted)
                     .disabled(!canEdit || model.adjustments.backdrop == nil)
             }
         }
-        .onAppear {
-            // Only refresh when this photo has certificate settings and no preview
-            // exists yet. Slider/toggle edits already go through the normal
-            // onChange(adjustments) token; an unconditional request here would run
-            // Vision person segmentation on every tab switch.
-            if model.adjustments.certificatePhoto != nil,
-               model.previewReport.certificatePhoto == nil,
-               !model.previewBusy {
-                model.requestPreview()
-            }
+        .onAppear(perform: refreshIfNeeded)
+    }
+
+    /// Only refreshes when this photo has certificate settings and no preview exists
+    /// yet: every request runs person segmentation.
+    private func refreshIfNeeded() {
+        if model.adjustments.certificatePhoto != nil, model.previewReport.certificatePhoto == nil, !model.previewBusy {
+            model.requestPreview()
         }
     }
 
     // MARK: - Subviews
 
+    @ViewBuilder private var backgroundSection: some View {
+        PanelHeading(title: "背景")
+        PanelPicker("背景来源", selection: backgroundSourceBinding,
+                        options: CertificateBackgroundSource.allCases.map { ($0, $0.title) }).font(.atelier(.label))
+        if settings.backgroundSource == .preset {
+            HStack(spacing: 10) {
+                ForEach(IDPhotoBackgroundPreset.allCases) { preset in
+                    Button {
+                        model.updateCertificatePhoto { $0.backgroundPreset = preset }
+                    } label: {
+                        Circle()
+                            .fill(Color(red: preset.color.red,
+                                        green: preset.color.green,
+                                        blue: preset.color.blue))
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().stroke(
+                                settings.backgroundPreset == preset
+                                    ? AtelierPalette.accent : Color.white.opacity(0.2),
+                                lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .help(preset.title)
+                }
+                Text(settings.backgroundPreset.title)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
+                Spacer(minLength: 0)
+            }.padding(.vertical, 8)
+        } else if settings.backgroundSource == .customColor {
+            HStack {
+                ColorPicker("背景颜色", selection: customColorBinding)
+                    .font(.atelier(.label))
+                    .disabled(!canEdit)
+                Text(settings.customBackground.hexString)
+                    .font(.atelier(.caption, design: .monospaced))
+                    .foregroundColor(AtelierPalette.muted)
+            }.padding(.vertical, 6)
+        } else {
+            VStack(alignment: .leading, spacing: AtelierTheme.spacing(6)) {
+                Button("导入本地背景图片…") { model.importCertificateBackgroundImage() }
+                    .font(.atelier(.label)).panelButtonStyle()
+                    .disabled(!canEdit)
+                Text(settings.backgroundImagePath?
+                    .split(separator: "/").last.map(String.init) ?? "尚未选择背景图片")
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
+                    .lineLimit(1).truncationMode(.middle)
+                Text("只支持本地图片文件；不联网、不上传。图片按比例裁切填满画面，不拉伸。")
+                    .hintText(3)
+            }.padding(.vertical, 6)
+        }
+    }
+
+    @ViewBuilder private var sizeSection: some View {
+        PanelHeading(title: "尺寸与裁剪")
+        PanelPicker("证件照尺寸", selection: sizeBinding,
+                        options: [(IDPhotoSize?.none, "不裁剪（仅换背景）")] + IDPhotoSize.allCases.map { (IDPhotoSize?.some($0), $0.title) }).font(.atelier(.label))
+        HStack {
+            Text("输出像素").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
+            Spacer(minLength: 0)
+            Text(pixelLabel).font(.atelier(.caption, design: .monospaced))
+                .foregroundColor(AtelierPalette.muted)
+        }.classicPadding(.top, 5)
+        PanelPicker("DPI", selection: dpiBinding,
+                        options: [(300.0, "300 DPI"), (600.0, "600 DPI")]).font(.atelier(.label)).classicPadding(.top, 6)
+        Group {
+            AdjustmentSlider(title: "头部高度比例", value: headHeightBinding, range: 0.40...0.80, percent: true, marksChange: false)
+            AdjustmentSlider(title: "头顶留白", value: headTopMarginBinding, range: 0...0.25, percent: true, marksChange: false)
+            AdjustmentSlider(title: "水平偏移", value: horizontalOffsetBinding, range: -0.3...0.3, marksChange: false)
+            AdjustmentSlider(title: "头部膨胀（发际近似）", value: faceInflateBinding, range: 1.0...1.5, percent: true, marksChange: false)
+        }
+        .disabled(settings.size == nil)
+        .opacity(settings.size == nil ? 0.45 : 1)
+        Text("裁剪改变画布尺寸；已有局部蒙版/细节按新 extent 归一化，请复核依赖位置的调整。")
+            .hintText(3)
+    }
+
+    @ViewBuilder private var shadowSection: some View {
+        PanelHeading(title: "阴影与边缘")
+        Toggle("合成投影", isOn: shadowEnabledBinding)
+            .toggleStyle(AtelierToggle(.switch)).controlSize(.mini)
+            .font(.atelier(.label))
+        AdjustmentSlider(title: "阴影不透明度", value: shadowOpacityBinding, range: 0...1, percent: true, marksChange: false)
+        AdjustmentSlider(title: "阴影模糊", value: shadowBlurBinding, range: 0...0.5, percent: true, marksChange: false)
+            .help("0...0.5 是短边的比例参数；引擎内部按短边 10% 缩放为实际像素半径。")
+        AdjustmentSlider(title: "阴影水平偏移", value: shadowOffsetXBinding, range: -0.3...0.3, marksChange: false)
+        AdjustmentSlider(title: "阴影垂直偏移", value: shadowOffsetYBinding, range: -0.3...0.3, marksChange: false)
+        AdjustmentSlider(title: "边缘去色边", value: edgeDecontaminationBinding, range: 0...1, percent: true, marksChange: false)
+            .help("启发式去饱和，减轻原背景色在抠图边缘的残留；不是真正的背景色估计。")
+    }
+
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(6)) {
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: statusSymbol)
                     .font(.atelier(.label))
@@ -210,34 +225,33 @@ struct IDPhotoPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AtelierPalette.well)
         .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
-        .padding(.bottom, 8)
+        .classicPadding(.bottom, 8)
     }
 
     private var printSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: AtelierTheme.spacing(0)) {
             PanelHeading(title: "打印排版预览")
             Text("几何预览只计算纸张一行能放几张，不导出打印文件；最终打印需按打印机 DPI 与纸张设置复核。")
-                .font(.atelier(.micro)).foregroundColor(AtelierPalette.muted)
-                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 8)
-            Picker("纸张", selection: paperBinding) {
-                ForEach(PrintPaper.allCases) { paper in
-                    Text(paper.title).tag(paper)
-                }
-            }.font(.atelier(.label))
-            Picker("排版照片尺寸", selection: printPhotoSizeBinding) {
-                ForEach(IDPhotoSize.allCases) { size in
-                    Text(size.title).tag(size)
-                }
-            }.font(.atelier(.label)).padding(.top, 6)
-            HStack(spacing: 8) {
-                AdjustmentSlider(title: "间距", value: spacingBinding, range: 0...10, suffix: " mm")
-                AdjustmentSlider(title: "边距", value: marginBinding, range: 0...10, suffix: " mm")
+                .hintText(3)
+                .classicPadding(.bottom, 8)
+            PanelPicker("纸张", selection: paperBinding,
+                        options: PrintPaper.allCases.map { ($0, $0.title) }).font(.atelier(.label))
+            PanelPicker("排版照片尺寸", selection: printPhotoSizeBinding,
+                        options: IDPhotoSize.allCases.map { ($0, $0.title) }).font(.atelier(.label)).classicPadding(.top, 6)
+            if AtelierTheme.isWorkspace {
+                printSpacing
+            } else {
+                HStack(spacing: 8) { printSpacing }
             }
             printSummary
         }
         .disabled(!canEdit)
         .opacity(canEdit ? 1 : 0.5)
+    }
+
+    @ViewBuilder private var printSpacing: some View {
+        AdjustmentSlider(title: "间距", value: spacingBinding, range: 0...10, suffix: " mm", marksChange: false)
+        AdjustmentSlider(title: "边距", value: marginBinding, range: 0...10, suffix: " mm", marksChange: false)
     }
 
     private var printSummary: some View {
@@ -248,11 +262,11 @@ struct IDPhotoPanel: View {
                         .font(.atelier(.caption, design: .monospaced))
                         .foregroundColor(AtelierPalette.muted)
                     printGridPreview(layout)
-                }.padding(.top, 8)
+                }.classicPadding(.top, 8)
             } else {
                 Text("当前排版参数无法放入纸张（间距/边距过大或照片尺寸不匹配），请调整。")
                     .font(.atelier(.caption)).foregroundColor(AtelierPalette.attention)
-                    .padding(.top, 8)
+                    .classicPadding(.top, 8)
             }
         }
     }
@@ -432,7 +446,7 @@ struct IDPhotoPanel: View {
         Group {
             PanelHeading(title: "影棚纯色背景修复")
             Toggle("启用影棚背景修复", isOn: backdropEnabledBinding)
-                .toggleStyle(.switch).controlSize(.mini)
+                .toggleStyle(AtelierToggle(.switch)).controlSize(.mini)
                 .font(.atelier(.label))
             AdjustmentSlider(title: "背景平整", value: backdropSmoothingBinding, range: 0...1, percent: true)
                 .help("平滑无缝背景纸折痕、幕布褶皱、接缝与不均光影，保护主体与地面自然阴影。")
