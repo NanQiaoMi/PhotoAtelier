@@ -42,7 +42,7 @@ struct PhotoCanvas: View {
                 } else if model.previewBusy {
                     VStack(spacing: 15) {
                         ProgressView().controlSize(.small)
-                        Text("正在生成色彩管理预览…").font(.system(size: 11)).foregroundColor(AtelierPalette.muted)
+                        Text("正在生成色彩管理预览…").font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
                     }
                 } else {
                     emptyState
@@ -89,12 +89,12 @@ struct PhotoCanvas: View {
         VStack {
             Spacer()
             HStack(spacing: 5) {
-                Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.system(size: 9)) }
+                Button { zoom = 1; pan = .zero; panOrigin = .zero } label: { Text("适合").font(.atelier(.caption)) }
                 if model.portraitFaceStatus.detectedFaceCount > 0 {
                     Button { focusOnPrimaryFace() } label: {
                         HStack(spacing: 2) {
                             Image(systemName: "face.dashed")
-                            Text(zoom > 1.25 ? "还原" : "面部").font(.system(size: 9))
+                            Text(zoom > 1.25 ? "还原" : "面部").font(.atelier(.caption))
                         }
                         .foregroundColor(zoom > 1.25 ? AtelierPalette.accent : AtelierPalette.muted)
                     }
@@ -107,38 +107,38 @@ struct PhotoCanvas: View {
                     } label: {
                         HStack(spacing: 2) {
                             Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
-                            Text("五官").font(.system(size: 9))
+                            Text("五官").font(.atelier(.caption))
                         }
                         .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
                     }
                     .help("开启/关闭面部关键五官定位网格高亮")
                 }
                 Button { zoom = max(1, zoom / 1.5); if zoom == 1 { pan = .zero; panOrigin = .zero } } label: { Image(systemName: "minus") }
-                Text("\(Int(zoom * 100))%").font(.system(size: 9, design: .monospaced)).frame(width: 37)
+                Text("\(Int(zoom * 100))%").font(.atelier(.caption, design: .monospaced)).frame(width: 37)
                 Button { zoom = min(6, zoom * 1.5) } label: { Image(systemName: "plus") }
                 Spacer()
                 if model.pickingMaskColor {
                     Label("点击照片取样颜色", systemImage: "eyedropper")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.repairBrushActive {
                     Label(model.repairSamplingCloneSource
                           ? "点击照片选择仿制来源"
                           : "拖动涂抹修复/仿制（松开应用）",
                           systemImage: "bandage")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.liquifyBrushActive {
                     Label("拖动绘制液化笔迹（松开应用）", systemImage: "drop")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.maskEditMode {
                     Label("拖动选中蒙版的控制点", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if model.drawingMask {
                     Label("拖动绘制\(model.maskKind.title)蒙版", systemImage: "pencil.tip.crop.circle")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
                 } else if zoom > 1 {
-                    Text("拖动平移 · 双击复位").font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                    Text("拖动平移 · 双击复位").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 } else if compare {
-                    Text("拖动查看前后变化").font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                    Text("拖动查看前后变化").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                 }
             }.buttonStyle(.plain).foregroundColor(AtelierPalette.muted)
                 .padding(.horizontal, 21).padding(.bottom, 11)
@@ -153,10 +153,10 @@ struct PhotoCanvas: View {
                     HStack(spacing: 5) {
                         Circle().fill(Color.orange).frame(width: 6, height: 6)
                         Text("原片 (Before)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.atelier(.label, weight: .bold, design: .monospaced))
                             .foregroundColor(.white)
                         Text("· 松开还原精修")
-                            .font(.system(size: 9))
+                            .font(.atelier(.caption))
                             .foregroundColor(.white.opacity(0.8))
                     }
                     .padding(.horizontal, 9).padding(.vertical, 4.5)
@@ -192,12 +192,12 @@ struct PhotoCanvas: View {
                     let idealHandleY = size.height / 2 - pan.height - 13
                     let handleY = min(max(24, idealHandleY), size.height - 38)
                     Image(systemName: "arrow.left.and.right")
-                        .font(.system(size: 9, weight: .bold)).foregroundColor(.black.opacity(0.8))
+                        .font(.atelier(.caption, weight: .bold)).foregroundColor(.black.opacity(0.8))
                         .frame(width: 26, height: 26).background(.white.opacity(0.9)).clipShape(Circle())
                         .offset(x: size.width * split - 13, y: handleY)
                     HStack {
                         Text(model.comparisonLeftTitle); Spacer(); Text(model.comparisonRightTitle)
-                    }.font(.system(size: 9, weight: .medium)).foregroundColor(.white)
+                    }.font(.atelier(.caption, weight: .medium)).foregroundColor(.white)
                         .padding(11).background(LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom))
                 }
 
@@ -654,23 +654,23 @@ struct PhotoCanvas: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 25).stroke(AtelierPalette.accent.opacity(0.11), lineWidth: 1).frame(width: 100, height: 100).rotationEffect(.degrees(12))
                 RoundedRectangle(cornerRadius: 20).fill(AtelierPalette.panel).frame(width: 82, height: 82)
-                Image(systemName: "camera.aperture").font(.system(size: 39, weight: .ultraLight)).foregroundColor(AtelierPalette.accent.opacity(0.85))
+                Image(systemName: "camera.aperture").font(.atelier(.hero, weight: .ultraLight)).foregroundColor(AtelierPalette.accent.opacity(0.85))
             }.padding(.bottom, 30)
             Text("留住光，也留住真实的颜色。")
-                .font(.system(size: 20, weight: .light, design: .serif)).foregroundColor(.white.opacity(0.9))
+                .font(.atelier(.display, weight: .light, design: .serif)).foregroundColor(.white.opacity(0.9))
             Text("基础校正、风格适配与局部微调，融于同一道流程。")
-                .font(.system(size: 11)).foregroundColor(AtelierPalette.muted).padding(.top, 12)
+                .font(.atelier(.body)).foregroundColor(AtelierPalette.muted).padding(.top, 12)
             Button { model.chooseInput() } label: {
                 Label("选择照片文件夹", systemImage: "folder.badge.plus")
-                    .font(.system(size: 11)).foregroundColor(AtelierPalette.accent)
+                    .font(.atelier(.body)).foregroundColor(AtelierPalette.accent)
                     .padding(.horizontal, 18).padding(.vertical, 11)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(AtelierPalette.accent.opacity(0.3)))
+                    .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).stroke(AtelierPalette.accent.opacity(0.3)))
             }.buttonStyle(.plain).padding(.top, 28)
             HStack(spacing: 18) {
                 Label("本地处理", systemImage: "desktopcomputer")
                 Label("保护原片", systemImage: "shield")
                 Label("高位深导出", systemImage: "square.stack.3d.up")
-            }.font(.system(size: 9)).foregroundColor(AtelierPalette.muted.opacity(0.8)).padding(.top, 35)
+            }.font(.atelier(.caption)).foregroundColor(AtelierPalette.muted.opacity(0.8)).padding(.top, 35)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -790,7 +790,7 @@ struct PhotoCanvas: View {
             HStack(spacing: 5) {
                 Circle().fill(titleColor).frame(width: 6, height: 6)
                 Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.atelier(.label, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
             }
             .padding(.horizontal, 9).padding(.vertical, 4.5)
@@ -800,7 +800,7 @@ struct PhotoCanvas: View {
         }
         .frame(width: paneSize.width, height: paneSize.height)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
         .shadow(color: .black.opacity(0.3), radius: 10, x: 0, y: 4)
     }
 
@@ -838,7 +838,7 @@ struct PhotoCanvas: View {
                         width: box.width * size.width,
                         height: box.height * size.height
                     )
-                    let boxPath = Path(roundedRect: rect, cornerRadius: 6)
+                    let boxPath = Path(roundedRect: rect, cornerRadius: AtelierRadius.medium)
                     context.stroke(boxPath, with: .color(AtelierPalette.accent.opacity(0.8)), style: strokeDashed)
                 }
 

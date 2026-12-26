@@ -3,15 +3,6 @@ import SwiftUI
 import PhotoCore
 import UniformTypeIdentifiers
 
-enum AtelierPalette {
-    static let background = Color(red: 0.062, green: 0.075, blue: 0.09)
-    static let panel = Color(red: 0.092, green: 0.108, blue: 0.126)
-    static let raised = Color(red: 0.135, green: 0.153, blue: 0.174)
-    static let muted = Color(red: 0.55, green: 0.60, blue: 0.65)
-    static let accent = Color(red: 0.78, green: 0.88, blue: 0.58)
-    static let line = Color.white.opacity(0.07)
-}
-
 private struct InspectorTab: Identifiable {
     let id: Int
     let title: String
@@ -41,13 +32,13 @@ private struct InspectorTabBar: View {
                 let isSelected = selection == tab.id
                 Button { selection = tab.id } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: tab.icon).font(.system(size: 10, weight: .medium))
-                        Text(tab.title).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                        Image(systemName: tab.icon).font(.atelier(.label, weight: .medium))
+                        Text(tab.title).font(.atelier(.label, weight: .medium)).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity).frame(height: 28)
                     .foregroundColor(isSelected ? AtelierPalette.accent : AtelierPalette.muted)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? AtelierPalette.accent.opacity(0.16) : Color.clear))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isSelected ? AtelierPalette.accent.opacity(0.55) : Color.clear, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: AtelierRadius.medium).fill(isSelected ? AtelierPalette.accent.opacity(0.16) : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).stroke(isSelected ? AtelierPalette.accent.opacity(0.55) : Color.clear, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .help(tab.title)
@@ -73,11 +64,11 @@ private struct HistoryPopoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("编辑历史记录", systemImage: "clock.arrow.circlepath")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.9))
+                    .font(.atelier(.body, weight: .semibold))
+                    .foregroundColor(AtelierPalette.ink)
                 Spacer()
                 Text("\(model.historyEntries.count) 步")
-                    .font(.system(size: 9, design: .monospaced))
+                    .font(.atelier(.caption, design: .monospaced))
                     .foregroundColor(AtelierPalette.muted)
             }
             .padding(.horizontal, 10)
@@ -98,21 +89,21 @@ private struct HistoryPopoverView: View {
                                     .fill(isCurrent ? AtelierPalette.accent : Color.clear)
                                     .frame(width: 5, height: 5)
                                 Text("#\(index)")
-                                    .font(.system(size: 9, design: .monospaced))
+                                    .font(.atelier(.caption, design: .monospaced))
                                     .foregroundColor(AtelierPalette.muted)
                                 Text(entry.title)
-                                    .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular))
-                                    .foregroundColor(isCurrent ? AtelierPalette.accent : .white.opacity(0.85))
+                                    .font(.atelier(.label, weight: isCurrent ? .semibold : .regular))
+                                    .foregroundColor(isCurrent ? AtelierPalette.accent : AtelierPalette.ink)
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
                                 Text(Self.timeFormatter.string(from: entry.timestamp))
-                                    .font(.system(size: 8, design: .monospaced))
+                                    .font(.atelier(.micro, design: .monospaced))
                                     .foregroundColor(AtelierPalette.muted)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(isCurrent ? AtelierPalette.accent.opacity(0.12) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                         }
                         .buttonStyle(.plain)
                     }
@@ -124,7 +115,7 @@ private struct HistoryPopoverView: View {
             Divider().background(AtelierPalette.line)
 
             Text("点击任意步骤可直接跳转状态 · 原片完全不变")
-                .font(.system(size: 8.5))
+                .font(.atelier(.caption))
                 .foregroundColor(AtelierPalette.muted)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
@@ -260,13 +251,13 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 14) {
             Image(systemName: "camera.aperture")
-                .font(.system(size: 28, weight: .light)).foregroundColor(AtelierPalette.accent)
+                .font(.atelier(.icon, weight: .light)).foregroundColor(AtelierPalette.accent)
             VStack(alignment: .leading, spacing: 3) {
-                Text("光屿").font(.system(size: 21, weight: .semibold, design: .serif))
-                Text("PHOTO ATELIER").font(.system(size: 8, weight: .medium)).tracking(3).foregroundColor(AtelierPalette.muted)
+                Text("光屿").font(.atelier(.display, weight: .semibold, design: .serif))
+                Text("PHOTO ATELIER").font(.atelier(.micro, weight: .medium)).tracking(3).foregroundColor(AtelierPalette.muted)
             }
             Text("每一张，都恰到好处。")
-                .font(.system(size: 12)).foregroundColor(AtelierPalette.muted).padding(.leading, 23)
+                .font(.atelier(.heading)).foregroundColor(AtelierPalette.muted).padding(.leading, 23)
             Spacer()
             toolButton("保存配方", icon: "square.and.arrow.down") { model.saveRecipe() }
             toolButton("载入配方", icon: "slider.horizontal.3") { model.loadRecipe() }.disabled(model.batchRunning)
@@ -284,16 +275,16 @@ struct ContentView: View {
                     Image(systemName: "camera.viewfinder")
                     Text(model.tetheredState.isWatching ? "联机中" : "联机拍摄")
                 }
-                .font(.system(size: 11))
-                .foregroundColor(model.tetheredState.isWatching ? AtelierPalette.accent : .white.opacity(0.65))
+                .font(.atelier(.body))
+                .foregroundColor(model.tetheredState.isWatching ? AtelierPalette.accent : AtelierPalette.inkSoft)
             }
             .buttonStyle(.plain)
             .help("摄影棚联机拍摄热文件夹实时监视与自动调色")
             Button(action: { model.chooseInput() }) {
-                Label("打开照片", systemImage: "photo.on.rectangle").font(.system(size: 12, weight: .semibold))
+                Label("打开照片", systemImage: "photo.on.rectangle").font(.atelier(.heading, weight: .semibold))
                     .padding(.horizontal, 15).padding(.vertical, 10)
                     .foregroundColor(AtelierPalette.background).background(AtelierPalette.accent)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             }.buttonStyle(.plain).disabled(model.batchRunning)
                 .help("打开单张/多张照片或文件夹；也可直接拖放到窗口")
         }
@@ -311,11 +302,11 @@ struct ContentView: View {
                         model.libraryLayout = layout
                     } label: {
                         Image(systemName: layout == .list ? "list.bullet" : "square.grid.2x2")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.atelier(.label, weight: .medium))
                             .frame(width: 20, height: 18)
                             .foregroundColor(model.libraryLayout == layout
                                              ? AtelierPalette.accent : AtelierPalette.muted)
-                            .background(RoundedRectangle(cornerRadius: 4)
+                            .background(RoundedRectangle(cornerRadius: AtelierRadius.small)
                                 .fill(model.libraryLayout == layout
                                       ? AtelierPalette.accent.opacity(0.14) : Color.clear))
                     }
@@ -323,7 +314,7 @@ struct ContentView: View {
                     .help("切换到\(layout.title)视图")
                     .accessibilityLabel("\(layout.title)视图")
                 }
-                Text(String(format: "%02d", model.photos.count)).font(.system(size: 11, design: .monospaced))
+                Text(String(format: "%02d", model.photos.count)).font(.atelier(.body, design: .monospaced))
                     .foregroundColor(AtelierPalette.muted)
             }.padding(.horizontal, 18).padding(.top, 23)
             cullingControls
@@ -331,20 +322,20 @@ struct ContentView: View {
             if let root = model.inputRoot {
                 HStack(spacing: 6) {
                     Label(root.lastPathComponent, systemImage: "folder.fill")
-                        .font(.system(size: 12)).lineLimit(1).help(root.path)
-                        .foregroundColor(.white.opacity(0.85))
+                        .font(.atelier(.heading)).lineLimit(1).help(root.path)
+                        .foregroundColor(AtelierPalette.ink)
                     if model.tetheredState.isWatching {
                         Circle().fill(Color.green).frame(width: 6, height: 6)
-                        Text("联机").font(.system(size: 9, weight: .bold)).foregroundColor(.green)
+                        Text("联机").font(.atelier(.caption, weight: .bold)).foregroundColor(.green)
                     }
                 }
                 .padding(.horizontal, 18).padding(.top, 17)
             } else {
                 HStack(spacing: 6) {
-                    Text("尚未选择文件夹").font(.system(size: 11)).foregroundColor(AtelierPalette.muted)
+                    Text("尚未选择文件夹").font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
                     if model.tetheredState.isWatching {
                         Circle().fill(Color.green).frame(width: 6, height: 6)
-                        Text("联机中").font(.system(size: 9, weight: .bold)).foregroundColor(.green)
+                        Text("联机中").font(.atelier(.caption, weight: .bold)).foregroundColor(.green)
                     }
                 }
                 .padding(.horizontal, 18).padding(.top, 17)
@@ -352,40 +343,40 @@ struct ContentView: View {
             if !model.importIssues.isEmpty {
                 Button { model.reviewImportIssues() } label: {
                     Label("\(model.importIssues.count) 个项目未导入", systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 10)).foregroundColor(.orange.opacity(0.9))
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.attention)
                 }.buttonStyle(.plain).padding(.horizontal, 18).padding(.top, 9)
                     .help(model.importIssues.joined(separator: "\n"))
             }
             Toggle("包含子文件夹", isOn: $model.exportSettings.recursive)
-                .font(.system(size: 11)).toggleStyle(.checkbox).foregroundColor(AtelierPalette.muted)
+                .font(.atelier(.body)).toggleStyle(.checkbox).foregroundColor(AtelierPalette.muted)
                 .disabled(model.batchRunning).padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 18)
             Rectangle().fill(AtelierPalette.line).frame(height: 1)
             if model.scanning {
                 Spacer(); ProgressView().controlSize(.small).frame(maxWidth: .infinity); Spacer()
             } else if model.photos.isEmpty {
                 VStack(spacing: 13) {
-                    Image(systemName: "photo.stack").font(.system(size: 28, weight: .ultraLight))
+                    Image(systemName: "photo.stack").font(.atelier(.icon, weight: .ultraLight))
                     Text("让照片在这里相遇")
-                        .font(.system(size: 12))
+                        .font(.atelier(.heading))
                     Text("JPEG · PNG · TIFF · HEIC · WebP\nAVIF · RAW · 也可拖入照片或文件夹")
-                        .font(.system(size: 10)).multilineTextAlignment(.center).lineSpacing(5)
+                        .font(.atelier(.label)).multilineTextAlignment(.center).lineSpacing(5)
                 }.foregroundColor(AtelierPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.visiblePhotos.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 24, weight: .ultraLight))
-                    Text("当前筛选「\(model.cullFilter.title)」下没有照片").font(.system(size: 11))
+                    Image(systemName: "line.3.horizontal.decrease.circle").font(.atelier(.icon, weight: .ultraLight))
+                    Text("当前筛选「\(model.cullFilter.title)」下没有照片").font(.atelier(.body))
                     Button("显示全部照片") { model.setCullFilter(.all) }
-                        .font(.system(size: 10)).buttonStyle(.plain).foregroundColor(AtelierPalette.accent)
+                        .font(.atelier(.label)).buttonStyle(.plain).foregroundColor(AtelierPalette.accent)
                 }.foregroundColor(AtelierPalette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if model.libraryLayout == .list { libraryPhotoList } else { libraryPhotoGrid }
             }
             VStack(alignment: .leading, spacing: 8) {
                 Label("本机处理 · 原片保护", systemImage: "lock.shield")
-                    .font(.system(size: 10, weight: .medium)).foregroundColor(AtelierPalette.accent.opacity(0.85))
+                    .font(.atelier(.label, weight: .medium)).foregroundColor(AtelierPalette.accent.opacity(0.85))
                 Text("自动方案逐张分析后处理。\n支持保留个人微调与局部蒙版。")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(5)
-            }.padding(17).frame(maxWidth: .infinity, alignment: .leading).background(Color.black.opacity(0.1))
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(5)
+            }.padding(17).frame(maxWidth: .infinity, alignment: .leading).background(AtelierPalette.well)
         }.background(AtelierPalette.panel.opacity(0.5))
     }
 
@@ -427,13 +418,13 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 if model.autoCullBusy {
                     Button("取消自动挑图") { model.cancelAutoCull() }
-                        .font(.system(size: 10)).buttonStyle(.plain)
+                        .font(.atelier(.label)).buttonStyle(.plain)
                         .foregroundColor(AtelierPalette.accent)
                     ProgressView(value: model.autoCullProgress)
                         .progressViewStyle(.linear).frame(maxWidth: 84)
                 } else {
                     Button("自动挑图") { model.runAutoCull() }
-                        .font(.system(size: 10)).buttonStyle(.bordered)
+                        .font(.atelier(.label)).buttonStyle(.bordered)
                         .disabled(model.photos.isEmpty || model.scanning || model.batchRunning)
                         .help("启发式分析清晰度/曝光/闭眼并填入星级与废片建议；持久化至本地索引，原片完全不变。")
                 }
@@ -462,10 +453,10 @@ struct ContentView: View {
                     model.sortAscending.toggle()
                 } label: {
                     Image(systemName: model.sortAscending ? "arrow.up" : "arrow.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.atelier(.label, weight: .semibold))
                         .frame(width: 22, height: 18)
                         .foregroundColor(AtelierPalette.accent)
-                        .background(RoundedRectangle(cornerRadius: 4)
+                        .background(RoundedRectangle(cornerRadius: AtelierRadius.small)
                             .fill(AtelierPalette.accent.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
@@ -474,7 +465,7 @@ struct ContentView: View {
             if model.libraryLayout == .grid {
                 Stepper(value: $model.gridColumnCount, in: 2...6) {
                     Text("网格 \(model.gridColumnCount) 列")
-                        .font(.system(size: 9))
+                        .font(.atelier(.caption))
                         .foregroundColor(AtelierPalette.muted)
                 }
                 .controlSize(.small)
@@ -489,7 +480,7 @@ struct ContentView: View {
             Rectangle().fill(AtelierPalette.line).frame(width: 1, height: 12)
             if model.selectedIDs.count > 1 {
                 Text("\(model.selectedIDs.count)项")
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .font(.atelier(.caption, weight: .semibold, design: .monospaced))
                     .foregroundColor(AtelierPalette.accent)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(AtelierPalette.accent.opacity(0.15))
@@ -502,7 +493,7 @@ struct ContentView: View {
                         Image(systemName: "arrow.triangle.2.circlepath")
                         Text("同步")
                     }
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.atelier(.caption, weight: .semibold))
                     .foregroundColor(AtelierPalette.accent)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(AtelierPalette.accent.opacity(0.15))
@@ -516,7 +507,7 @@ struct ContentView: View {
                     model.rateSelectedPhoto(star)
                 } label: {
                     Image(systemName: (model.selectedPhoto?.rating ?? 0) >= star ? "star.fill" : "star")
-                        .font(.system(size: 9))
+                        .font(.atelier(.caption))
                         .foregroundColor((model.selectedPhoto?.rating ?? 0) >= star
                                          ? .yellow.opacity(0.9) : AtelierPalette.muted)
                 }.buttonStyle(.plain)
@@ -529,7 +520,7 @@ struct ContentView: View {
             } label: {
                 Image(systemName: model.selectedPhoto?.isRejected == true
                       ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .font(.system(size: 9))
+                    .font(.atelier(.caption))
                     .foregroundColor(model.selectedPhoto?.isRejected == true
                                      ? .red.opacity(0.9) : AtelierPalette.muted)
             }.buttonStyle(.plain)
@@ -540,7 +531,7 @@ struct ContentView: View {
                 model.toggleSelectedPhotoFlags()
             } label: {
                 Image(systemName: model.selectedPhotosAreFlagged ? "flag.fill" : "flag")
-                    .font(.system(size: 9))
+                    .font(.atelier(.caption))
                     .foregroundColor(model.selectedPhotosAreFlagged
                                      ? .orange.opacity(0.9) : AtelierPalette.muted)
             }.buttonStyle(.plain)
@@ -565,7 +556,7 @@ struct ContentView: View {
                               : Self.colorLabelColor(model.selectedPhotosColorLabel))
                         .frame(width: 5, height: 5)
                     Image(systemName: "tag")
-                        .font(.system(size: 9))
+                        .font(.atelier(.caption))
                 }
                 .foregroundColor(AtelierPalette.muted)
             }
@@ -590,18 +581,18 @@ struct ContentView: View {
         } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.3))
+                    RoundedRectangle(cornerRadius: AtelierRadius.small).fill(Color.black.opacity(0.3))
                     if let image = model.thumbnails[item.id] {
                         Image(nsImage: image).resizable().scaledToFill()
                             .frame(width: 47, height: 47).clipped()
                     } else {
                         Image(systemName: "photo").foregroundColor(AtelierPalette.muted)
                     }
-                }.frame(width: 47, height: 47).clipShape(RoundedRectangle(cornerRadius: 4))
+                }.frame(width: 47, height: 47).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
                         Text(item.url.deletingPathExtension().lastPathComponent)
-                            .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                            .font(.atelier(.body, weight: .medium)).lineLimit(1)
                         if item.colorLabel != .none {
                             Circle()
                                 .fill(Self.colorLabelColor(item.colorLabel))
@@ -610,14 +601,14 @@ struct ContentView: View {
                         }
                         if item.isFlagged {
                             Image(systemName: "flag.fill")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundColor(.orange.opacity(0.95))
+                                .font(.atelier(.micro, weight: .semibold))
+                                .foregroundColor(AtelierPalette.attention)
                                 .help("已添加旗标")
                         }
                         if item.isRejected {
                             Text("废片")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundColor(.red.opacity(0.95))
+                                .font(.atelier(.micro, weight: .bold))
+                                .foregroundColor(AtelierPalette.danger)
                                 .padding(.horizontal, 4).padding(.vertical, 1)
                                 .background(Color.red.opacity(0.16))
                                 .clipShape(Capsule())
@@ -625,16 +616,16 @@ struct ContentView: View {
                     }
                     HStack(spacing: 5) {
                         Text(starsText(item.rating))
-                            .font(.system(size: 8, design: .monospaced))
+                            .font(.atelier(.micro, design: .monospaced))
                             .foregroundColor(item.rating > 0 ? .yellow.opacity(0.9)
                                              : AtelierPalette.muted.opacity(0.45))
                         if let recommendation = item.qualityRecommendation {
                             Text(recommendation.title)
-                                .font(.system(size: 8))
+                                .font(.atelier(.micro))
                                 .foregroundColor(Self.qualityBadgeColor(recommendation))
                         }
                         Text("\(String(format: "%02d", index + 1)) · \(item.url.pathExtension.uppercased())")
-                            .font(.system(size: 8, design: .monospaced))
+                            .font(.atelier(.micro, design: .monospaced))
                             .foregroundColor(AtelierPalette.muted)
                     }
                     if !item.virtualCopies.isEmpty {
@@ -643,11 +634,11 @@ struct ContentView: View {
                                 model.selectVirtualCopy(nil, for: item.id)
                             } label: {
                                 Text("主")
-                                    .font(.system(size: 8, weight: item.activeCopyID == nil ? .bold : .regular))
+                                    .font(.atelier(.micro, weight: item.activeCopyID == nil ? .bold : .regular))
                                     .foregroundColor(item.activeCopyID == nil ? .white : AtelierPalette.muted)
                                     .padding(.horizontal, 4).padding(.vertical, 1)
                                     .background(item.activeCopyID == nil ? AtelierPalette.accent.opacity(0.4) : AtelierPalette.raised)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                                    .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                             }.buttonStyle(.plain)
 
                             ForEach(item.virtualCopies) { copy in
@@ -655,12 +646,12 @@ struct ContentView: View {
                                     model.selectVirtualCopy(copy.id, for: item.id)
                                 } label: {
                                     Text(copy.name)
-                                        .font(.system(size: 8, weight: item.activeCopyID == copy.id ? .bold : .regular))
+                                        .font(.atelier(.micro, weight: item.activeCopyID == copy.id ? .bold : .regular))
                                         .foregroundColor(item.activeCopyID == copy.id ? .white : AtelierPalette.muted)
                                         .lineLimit(1)
                                         .padding(.horizontal, 4).padding(.vertical, 1)
                                         .background(item.activeCopyID == copy.id ? Color.cyan.opacity(0.4) : AtelierPalette.raised)
-                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                        .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                                 }.buttonStyle(.plain)
                             }
                         }
@@ -674,7 +665,7 @@ struct ContentView: View {
                 }
             }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 .background(isSelected ? AtelierPalette.raised : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
         }.buttonStyle(.plain).onAppear { model.loadThumbnail(item) }
         .contextMenu {
             cullingContextMenu(item)
@@ -740,7 +731,7 @@ struct ContentView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: AtelierRadius.small)
                     .fill(Color.black.opacity(0.32))
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
@@ -748,22 +739,22 @@ struct ContentView: View {
                             Image(nsImage: image).resizable().scaledToFill()
                         } else {
                             Image(systemName: "photo")
-                                .font(.system(size: 16, weight: .ultraLight))
+                                .font(.atelier(.title, weight: .ultraLight))
                                 .foregroundColor(AtelierPalette.muted)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.small))
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 3) {
                             if item.isFlagged {
                                 Image(systemName: "flag.fill")
-                                    .font(.system(size: 7, weight: .bold))
-                                    .foregroundColor(.orange.opacity(0.95))
+                                    .font(.atelier(.micro, weight: .bold))
+                                    .foregroundColor(AtelierPalette.attention)
                             }
                             if item.isRejected {
                                 Text("废")
-                                    .font(.system(size: 7, weight: .bold))
-                                    .foregroundColor(.red.opacity(0.95))
+                                    .font(.atelier(.micro, weight: .bold))
+                                    .foregroundColor(AtelierPalette.danger)
                                     .padding(.horizontal, 2)
                                     .background(Color.red.opacity(0.2))
                                     .clipShape(Capsule())
@@ -772,18 +763,18 @@ struct ContentView: View {
                     }
                     .overlay {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: 4)
+                            RoundedRectangle(cornerRadius: AtelierRadius.small)
                                 .strokeBorder(AtelierPalette.accent,
                                               lineWidth: isPrimary ? 2 : 1.2)
                         }
                     }
                 Text(name)
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.atelier(.caption, weight: .medium))
                     .lineLimit(1)
-                    .foregroundColor(.white.opacity(0.88))
+                    .foregroundColor(AtelierPalette.ink)
                 HStack(spacing: 3) {
                     Text(item.rating > 0 ? "★\(item.rating)" : "☆")
-                        .font(.system(size: 8, design: .monospaced))
+                        .font(.atelier(.micro, design: .monospaced))
                         .foregroundColor(item.rating > 0
                                          ? .yellow.opacity(0.9) : AtelierPalette.muted.opacity(0.5))
                     Spacer(minLength: 0)
@@ -794,15 +785,15 @@ struct ContentView: View {
                     }
                     if item.isFlagged {
                         Image(systemName: "flag.fill")
-                            .font(.system(size: 7, weight: .semibold))
-                            .foregroundColor(.orange.opacity(0.95))
+                            .font(.atelier(.micro, weight: .semibold))
+                            .foregroundColor(AtelierPalette.attention)
                     }
                 }
             }
             .padding(5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? AtelierPalette.raised : Color.black.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .background(isSelected ? AtelierPalette.raised : AtelierPalette.well)
+            .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
         }
         .buttonStyle(.plain)
         .onAppear { model.loadThumbnail(item) }
@@ -877,7 +868,7 @@ struct ContentView: View {
             Group {
                 Circle().fill(model.selectedPhoto == nil ? AtelierPalette.muted : AtelierPalette.accent).frame(width: 5, height: 5)
                 Text(model.selectedPhoto?.url.lastPathComponent ?? "照片工作台")
-                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    .font(.atelier(.body, weight: .medium)).lineLimit(1)
 
                 if let photo = model.selectedPhoto {
                     Menu {
@@ -910,11 +901,11 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "square.fill.on.square.fill")
-                                .font(.system(size: 9))
+                                .font(.atelier(.caption))
                             Text(photo.activeCopy?.name ?? "主版本")
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.atelier(.label, weight: .medium))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 8))
+                                .font(.atelier(.micro))
                         }
                         .foregroundColor(photo.activeCopyID != nil ? .cyan : AtelierPalette.accent)
                         .padding(.horizontal, 6)
@@ -932,17 +923,17 @@ struct ContentView: View {
             Group {
                 Button { model.undo() } label: {
                     Label("撤销", systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 10))
+                        .font(.atelier(.label))
                         .foregroundColor(model.canUndo ? AtelierPalette.accent : AtelierPalette.muted)
                 }.buttonStyle(.plain).disabled(!model.canUndo || model.batchRunning).help("撤销\(model.undoTitle ?? "") ⌘Z")
                 Button { model.redo() } label: {
                     Label("重做", systemImage: "arrow.uturn.forward")
-                        .font(.system(size: 10))
+                        .font(.atelier(.label))
                         .foregroundColor(model.canRedo ? AtelierPalette.accent : AtelierPalette.muted)
                 }.buttonStyle(.plain).disabled(!model.canRedo || model.batchRunning).help("重做\(model.redoTitle ?? "") ⇧⌘Z")
                 Button { showHistoryPopover.toggle() } label: {
                     Label("历史", systemImage: "clock.arrow.circlepath")
-                        .font(.system(size: 10))
+                        .font(.atelier(.label))
                         .foregroundColor(model.historyEntries.count > 1 ? AtelierPalette.accent : AtelierPalette.muted)
                 }.buttonStyle(.plain)
                     .disabled(model.historyEntries.isEmpty || model.batchRunning)
@@ -953,13 +944,13 @@ struct ContentView: View {
             }
             Button { model.openNativeInspection() } label: {
                 Label("原尺寸检查", systemImage: "viewfinder")
-                    .font(.system(size: 10)).foregroundColor(AtelierPalette.accent)
+                    .font(.atelier(.label)).foregroundColor(AtelierPalette.accent)
             }.buttonStyle(.plain)
                 .disabled(model.afterImage == nil || model.previewBusy || model.analysisBusy || model.scanning || model.batchRunning)
             Group {
                 Button { compare.toggle() } label: {
                     Label(compare ? model.comparisonLayout.rawValue : "对比", systemImage: model.comparisonLayout == .sideBySide ? "rectangle.split.2x1.fill" : "rectangle.lefthalf.inset.filled")
-                        .font(.system(size: 10)).foregroundColor(compare ? AtelierPalette.accent : AtelierPalette.muted)
+                        .font(.atelier(.label)).foregroundColor(compare ? AtelierPalette.accent : AtelierPalette.muted)
                 }.buttonStyle(.plain).disabled(model.afterImage == nil || model.maskInteractionActive)
                 .help("开启/关闭对比视图")
 
@@ -981,7 +972,7 @@ struct ContentView: View {
                         Image(systemName: model.holdOriginalActive ? "eye.fill" : "eye")
                         Text("按住看原图")
                     }
-                    .font(.system(size: 10, weight: model.holdOriginalActive ? .semibold : .regular))
+                    .font(.atelier(.label, weight: model.holdOriginalActive ? .semibold : .regular))
                     .foregroundColor(model.holdOriginalActive ? AtelierPalette.accent : AtelierPalette.muted)
                 }
                 .buttonStyle(.plain)
@@ -1005,7 +996,7 @@ struct ContentView: View {
                             Image(systemName: "face.dashed")
                             Text("面部特写")
                         }
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.atelier(.label, weight: .medium))
                         .foregroundColor(AtelierPalette.accent)
                     }
                     .buttonStyle(.plain)
@@ -1020,7 +1011,7 @@ struct ContentView: View {
                             Image(systemName: model.showFaceLandmarksHUD ? "viewfinder.circle.fill" : "viewfinder.circle")
                             Text("五官定位")
                         }
-                        .font(.system(size: 10, weight: model.showFaceLandmarksHUD ? .semibold : .regular))
+                        .font(.atelier(.label, weight: model.showFaceLandmarksHUD ? .semibold : .regular))
                         .foregroundColor(model.showFaceLandmarksHUD ? AtelierPalette.accent : AtelierPalette.muted)
                     }
                     .buttonStyle(.plain)
@@ -1040,7 +1031,7 @@ struct ContentView: View {
                 }
             }
             ratingControls
-            Text("适合窗口").font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+            Text("适合窗口").font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
         }.padding(.horizontal, 22).frame(height: 47)
     }
 
@@ -1052,12 +1043,12 @@ struct ContentView: View {
                 sectionLabel("调色面板")
                 Spacer()
                 Button("重置") { model.resetAdjustments() }.buttonStyle(.plain)
-                    .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                    .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             }.padding(.horizontal, 20).padding(.top, 23)
             HistogramView(bins: model.histogram).frame(height: 57).padding(.horizontal, 20).padding(.top, 18)
             HStack {
                 Text("阴影"); Spacer(); Text("中间调"); Spacer(); Text("高光")
-            }.font(.system(size: 8, design: .monospaced)).foregroundColor(AtelierPalette.muted)
+            }.font(.atelier(.micro, design: .monospaced)).foregroundColor(AtelierPalette.muted)
                 .padding(.horizontal, 20).padding(.top, 5)
             InspectorTabBar(selection: $inspectorTab)
                 .padding(.horizontal, 17).padding(.vertical, 14)
@@ -1082,10 +1073,10 @@ struct ContentView: View {
     private var basicInspector: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
-            panelHeading("光线与色彩", icon: "sun.max")
+            PanelHeading(title: "光线与色彩", icon: "sun.max", size: .body, spacing: 17)
             Text("新照片保留拍摄曝光和白点；可先在“分析”比较有限的自动方案，再按意图微调。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.bottom, 12)
-            Toggle("自动曝光", isOn: $model.adjustments.autoExposure).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11)).padding(.bottom, 13)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.bottom, 12)
+            Toggle("自动曝光", isOn: $model.adjustments.autoExposure).toggleStyle(.switch).controlSize(.mini).font(.atelier(.body)).padding(.bottom, 13)
                 .help("显式开启旧式中灰估计，最多 ±0.35 EV；此开关不经过三方案的渲染增量检查。")
             AdjustmentSlider(title: "曝光补偿", value: $model.adjustments.exposureEV, range: -4...4, suffix: " EV")
             TonalCurvePanel(model: model).padding(.bottom, 14)
@@ -1093,38 +1084,38 @@ struct ContentView: View {
                 DisclosureGroup("高光与阴影微调") {
                     AdjustmentSlider(title: "高光微调", value: $model.adjustments.highlights, range: -1...1)
                     AdjustmentSlider(title: "阴影微调", value: $model.adjustments.shadows, range: -1...1)
-                }.font(.system(size: 10)).padding(.bottom, 12)
+                }.font(.atelier(.label)).padding(.bottom, 12)
             }
             AdjustmentSlider(title: "对比度", value: $model.adjustments.contrast, range: 0.5...1.5)
             }
-            separator
+            PanelSeparator(spacing: 20)
             Group {
-            Toggle("自动白平衡", isOn: $model.adjustments.autoWhiteBalance).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11)).padding(.bottom, 13)
+            Toggle("自动白平衡", isOn: $model.adjustments.autoWhiteBalance).toggleStyle(.switch).controlSize(.mini).font(.atelier(.body)).padding(.bottom, 13)
                 .help("仅在确认中性参照后开启；近灰物体或现场暖光不一定是白平衡错误。")
             AdjustmentSlider(title: "冷暖", value: $model.adjustments.temperature, range: -1...1)
             AdjustmentSlider(title: "色调", value: $model.adjustments.tint, range: -1...1)
             AdjustmentSlider(title: "饱和度", value: $model.adjustments.saturation, range: 0...2)
             }
-            separator
+            PanelSeparator(spacing: 20)
             Group {
-            panelHeading("风格适配", icon: "circle.hexagongrid")
-            Text(model.selectedOption?.name ?? "原色").font(.system(size: 11, weight: .medium)).foregroundColor(AtelierPalette.accent).padding(.bottom, 13)
+            PanelHeading(title: "风格适配", icon: "circle.hexagongrid", size: .body, spacing: 17)
+            Text(model.selectedOption?.name ?? "原色").font(.atelier(.body, weight: .medium)).foregroundColor(AtelierPalette.accent).padding(.bottom, 13)
             if let recommended = model.selectedOption?.recommendedIntensity {
                 Button("采用推荐强度 \(Int((recommended * 100).rounded()))%") { model.adoptRecommendedLUTIntensity() }
-                    .font(.system(size: 10)).padding(.bottom, 10)
+                    .font(.atelier(.label)).padding(.bottom, 10)
             }
             Group {
                 AdjustmentSlider(title: "LUT 强度", value: $model.adjustments.lutIntensity, range: 0...1, percent: true)
                 Picker("LUT 色彩空间", selection: Binding(get: { model.adjustments.lutColorSpace },
                     set: { model.setLUTColorSpace($0) })) {
                     ForEach(LUTColorSpace.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.font(.system(size: 10)).padding(.bottom, 12).disabled(model.selectedOption?.path == nil)
+                }.font(.atelier(.label)).padding(.bottom, 12).disabled(model.selectedOption?.path == nil)
                 if model.selectedOption?.path != nil, !model.lutSpaceConfirmed {
                     Button("确认使用 \(model.adjustments.lutColorSpace.title)") { model.rememberLUTSpace() }
-                        .font(.system(size: 10)).padding(.bottom, 8)
+                        .font(.atelier(.label)).padding(.bottom, 8)
                 }
                 Text("仅支持输入／输出相同的空间与曲线。作者未声明时，选择只是你的解释，不能证明契约正确。P3、sRGB、Rec.709 曲线需区分；Log / HDR / ACES 需先转换。")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.bottom, 16)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.bottom, 16)
                 AdjustmentSlider(title: "保留原始亮度", value: $model.adjustments.preserveLuminance, range: 0...1, percent: true)
                 AdjustmentSlider(title: "肤色保护", value: $model.adjustments.protectSkin, range: 0...1, percent: true)
                 AdjustmentSlider(title: "中性色保护", value: $model.adjustments.protectNeutrals, range: 0...1, percent: true)
@@ -1133,47 +1124,47 @@ struct ContentView: View {
                 }
             }.disabled(model.selectedLUT == "none").opacity(model.selectedLUT == "none" ? 0.45 : 1)
             Text("保护是可调的色彩约束，无法判断所有风格是否适合每张照片。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
             }
             AdaptiveLUTPanel(model: model)
-            separator
+            PanelSeparator(spacing: 20)
             Group {
                 CreativeEffectsPanel(model: model)
-                separator
+                PanelSeparator(spacing: 20)
                 ColorHarmonyPanel(model: model)
             }
-            separator
+            PanelSeparator(spacing: 20)
             Group {
-            panelHeading("镜头与几何", icon: "viewfinder")
-            Toggle("镜头畸变校正", isOn: $model.adjustments.lensCorrection).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11)).padding(.bottom, 13)
+            PanelHeading(title: "镜头与几何", icon: "viewfinder", size: .body, spacing: 17)
+            Toggle("镜头畸变校正", isOn: $model.adjustments.lensCorrection).toggleStyle(.switch).controlSize(.mini).font(.atelier(.body)).padding(.bottom, 13)
             Group {
                 Button { showLensPicker = true } label: {
                     HStack {
-                        Text(lensProfileName).font(.system(size: 10)).lineLimit(2)
-                        Spacer(minLength: 3); Image(systemName: "magnifyingglass").font(.system(size: 10))
-                    }.padding(9).background(AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: 5))
+                        Text(lensProfileName).font(.atelier(.label)).lineLimit(2)
+                        Spacer(minLength: 3); Image(systemName: "magnifyingglass").font(.atelier(.label))
+                    }.padding(9).background(AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
                 }.buttonStyle(.plain)
                 HStack {
-                    Text("焦距 mm").font(.system(size: 9))
+                    Text("焦距 mm").font(.atelier(.caption))
                     TextField("自动", value: $model.adjustments.lensFocalLength, format: .number)
-                        .textFieldStyle(.roundedBorder).font(.system(size: 10))
-                    Text("裁切系数").font(.system(size: 9))
+                        .textFieldStyle(.roundedBorder).font(.atelier(.label))
+                    Text("裁切系数").font(.atelier(.caption))
                     TextField("自动", value: $model.adjustments.lensCropFactor, format: .number)
-                        .textFieldStyle(.roundedBorder).font(.system(size: 10))
+                        .textFieldStyle(.roundedBorder).font(.atelier(.label))
                 }.padding(.top, 9)
                 Text("0 表示读取拍摄信息。JPEG 可能已被机内校正，确认后再启用；无可靠配置会跳过。")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.vertical, 11)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4).padding(.vertical, 11)
             }.disabled(!model.adjustments.lensCorrection)
-            Toggle("自动水平校正", isOn: $model.adjustments.autoStraighten).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11)).padding(.bottom, 13)
+            Toggle("自动水平校正", isOn: $model.adjustments.autoStraighten).toggleStyle(.switch).controlSize(.mini).font(.atelier(.body)).padding(.bottom, 13)
             AdjustmentSlider(title: "手动旋转", value: $model.adjustments.rotationDegrees, range: -12...12, suffix: "°")
             AdjustmentSlider(title: "垂直透视", value: $model.adjustments.verticalPerspective, range: -0.3...0.3)
             AdjustmentSlider(title: "水平透视", value: $model.adjustments.horizontalPerspective, range: -0.3...0.3)
             Label(model.previewReport.lensCorrectionApplied ? "已校正：\(model.previewReport.lensProfile ?? "匹配镜头")" : "\(LensCorrection.shared.availabilityDescription)", systemImage: model.previewReport.lensCorrectionApplied ? "checkmark.circle" : "info.circle")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
             if !model.previewReport.warnings.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(Array(model.previewReport.warnings.enumerated()), id: \.offset) { _, text in
-                        Text(text).font(.system(size: 9)).foregroundColor(.orange.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
+                        Text(text).font(.atelier(.caption)).foregroundColor(AtelierPalette.attention.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(.top, 13)
             }
@@ -1184,21 +1175,21 @@ struct ContentView: View {
     private var exportInspector: some View {
         VStack(alignment: .leading, spacing: 15) {
             Group {
-            panelHeading("为作品选择出口", icon: "square.and.arrow.up")
-            Text("输出位置").font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+            PanelHeading(title: "为作品选择出口", icon: "square.and.arrow.up", size: .body, spacing: 17)
+            Text("输出位置").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             Button { model.chooseOutput() } label: {
                 HStack {
                     Image(systemName: "folder")
                     Text(model.outputRoot?.lastPathComponent ?? "选择导出文件夹").lineLimit(1)
-                    Spacer(); Image(systemName: "chevron.right").font(.system(size: 9))
-                }.font(.system(size: 11)).padding(11).background(AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: 6))
+                    Spacer(); Image(systemName: "chevron.right").font(.atelier(.caption))
+                }.font(.atelier(.body)).padding(11).background(AtelierPalette.raised).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
             }.buttonStyle(.plain).help(model.outputRoot?.path ?? "输出必须与原图目录分开")
             Picker("格式", selection: $model.exportSettings.format) {
                 ForEach(ExportFormat.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.font(.system(size: 11))
+            }.font(.atelier(.body))
             Picker("输出色彩", selection: $model.exportSettings.colorSpace) {
                 ForEach(OutputColorSpace.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.font(.system(size: 11))
+            }.font(.atelier(.body))
             if model.exportSettings.format == .jpeg || model.exportSettings.format == .heic {
                 AdjustmentSlider(title: "有损品质", value: $model.exportSettings.jpegQuality, range: 0.5...1, percent: true)
             }
@@ -1210,14 +1201,14 @@ struct ContentView: View {
                     model.exportSettings.resize = mode == .none ? nil : resize
                 })) {
                 ForEach(ExportResizeMode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.font(.system(size: 11))
+            }.font(.atelier(.body))
             if let resize = model.exportSettings.resize, resize.mode == .longEdge {
                 HStack {
-                    Text("长边像素").font(.system(size: 11))
+                    Text("长边像素").font(.atelier(.body))
                     TextField("4096", value: Binding(
                         get: { resize.longEdge },
                         set: { model.exportSettings.resize?.longEdge = min(32_768, max(16, $0)) }),
-                        format: .number).textFieldStyle(.roundedBorder).font(.system(size: 11))
+                        format: .number).textFieldStyle(.roundedBorder).font(.atelier(.body))
                 }
             } else if let resize = model.exportSettings.resize, resize.mode == .percent {
                 AdjustmentSlider(title: "尺寸百分比", value: Binding(
@@ -1227,38 +1218,38 @@ struct ContentView: View {
             }
             }
             HStack {
-                Text("批量并发").font(.system(size: 11))
+                Text("批量并发").font(.atelier(.body))
                 Spacer()
                 Stepper(value: $model.batchConcurrency, in: 1...8) {
-                    Text("\(model.batchConcurrency) 张并行").font(.system(size: 11))
+                    Text("\(model.batchConcurrency) 张并行").font(.atelier(.body))
                 }.controlSize(.mini).disabled(model.batchRunning)
             }
             Text("1 = 串行（最省内存），4 = 默认，8 = 最快但更占内存；取消在每张照片完成后生效，已完成的照片保留。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
             Group {
             HStack {
-                Text("文件名后缀").font(.system(size: 11))
-                TextField("_graded", text: $model.exportSettings.suffix).textFieldStyle(.roundedBorder).font(.system(size: 11))
+                Text("文件名后缀").font(.atelier(.body))
+                TextField("_graded", text: $model.exportSettings.suffix).textFieldStyle(.roundedBorder).font(.atelier(.body))
             }
             HStack {
-                Text("文件名模板").font(.system(size: 11))
+                Text("文件名模板").font(.atelier(.body))
                 TextField("留空＝原名+后缀", text: Binding(
                     get: { model.exportSettings.fileNameTemplate ?? "" },
                     set: { model.exportSettings.fileNameTemplate = $0.isEmpty ? nil : $0 }))
-                    .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                    .textFieldStyle(.roundedBorder).font(.atelier(.body))
             }
             Text("模板占位符：{name} 原名、{suffix} 后缀、{index} 序号；缩放/模板/HEIC 需要配方 v10；水印需要配方 v11；客户交付页需要配方 v12。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
             Group {
                 watermarkSection
                 deliveryPageSection
                 selectionOptionsSection
             }
             Toggle("移除位置与相机隐私信息", isOn: $model.exportSettings.stripMetadata)
-                .toggleStyle(.checkbox).font(.system(size: 10))
+                .toggleStyle(.checkbox).font(.atelier(.label))
             Text("始终写入正确的输出色彩配置和方向。关闭隐私清理后，可保留原片中的部分拍摄参数。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(5)
-            separator
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(5)
+            PanelSeparator(spacing: 20)
             VStack(alignment: .leading, spacing: 12) {
                 safetyRow("不覆盖原片或现有导出文件", icon: "checkmark.shield")
                 safetyRow("单张失败，继续处理其他照片", icon: "arrow.triangle.branch")
@@ -1267,11 +1258,11 @@ struct ContentView: View {
             }
             if let delivery = model.lastDeliveryPage {
                 Button("在 Finder 查看客户交付页") { NSWorkspace.shared.activateFileViewerSelecting([delivery]) }
-                    .font(.system(size: 11))
+                    .font(.atelier(.body))
             }
             if let manifest = model.lastManifest {
                 Button("在 Finder 查看处理报告") { NSWorkspace.shared.activateFileViewerSelecting([manifest]) }
-                    .font(.system(size: 11)).padding(.top, 8)
+                    .font(.atelier(.body)).padding(.top, 8)
             }
             }
         }
@@ -1288,7 +1279,7 @@ struct ContentView: View {
                 set: { enabled in
                     model.exportSettings.deliveryPage = enabled ? DeliverySettings() : nil
                 }))
-                .toggleStyle(.checkbox).font(.system(size: 11))
+                .toggleStyle(.checkbox).font(.atelier(.body))
             if let delivery = model.exportSettings.deliveryPage {
                 Group {
                     Picker("配色风格", selection: Binding(
@@ -1297,32 +1288,32 @@ struct ContentView: View {
                         ForEach(DeliveryTheme.allCases, id: \.self) { theme in
                             Text(theme.title).tag(theme)
                         }
-                    }.font(.system(size: 11))
+                    }.font(.atelier(.body))
                     HStack {
-                        Text("标题").font(.system(size: 11))
+                        Text("标题").font(.atelier(.body))
                         TextField("客户交付", text: Binding(
                             get: { delivery.title },
                             set: { model.exportSettings.deliveryPage?.title = $0 }))
-                            .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
                     }
                     HStack {
-                        Text("副标题").font(.system(size: 11))
+                        Text("副标题").font(.atelier(.body))
                         TextField("可选（如：2026 春季写真）", text: Binding(
                             get: { delivery.subtitle ?? "" },
                             set: { model.exportSettings.deliveryPage?.subtitle = $0.isEmpty ? nil : $0 }))
-                            .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
                     }
                     HStack {
-                        Text("摄影师/机构").font(.system(size: 11))
+                        Text("摄影师/机构").font(.atelier(.body))
                         TextField("可选署名（如：Studio Atelier）", text: Binding(
                             get: { delivery.photographer ?? "" },
                             set: { model.exportSettings.deliveryPage?.photographer = $0.isEmpty ? nil : $0 }))
-                            .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
                     }
                     Stepper("缩略图列数：\(delivery.columnCount)", value: Binding(
                         get: { delivery.columnCount },
                         set: { model.exportSettings.deliveryPage?.columnCount = min(8, max(1, $0)) }),
-                        in: 1...8).font(.system(size: 11))
+                        in: 1...8).font(.atelier(.body))
                     Picker("缩略图长边", selection: Binding(
                         get: { delivery.thumbnailMaxDimension },
                         set: { value in
@@ -1334,7 +1325,7 @@ struct ContentView: View {
                         Text("640 px").tag(640)
                         Text("960 px").tag(960)
                         Text("1440 px").tag(1440)
-                    }.font(.system(size: 11))
+                    }.font(.atelier(.body))
                 }
                 Group {
                     Toggle("设首张为顶部精选封面大图", isOn: Binding(
@@ -1342,19 +1333,19 @@ struct ContentView: View {
                         set: { enabled in
                             model.exportSettings.deliveryPage?.coverPhotoIndex = enabled ? 0 : nil
                         }))
-                        .toggleStyle(.checkbox).font(.system(size: 10))
+                        .toggleStyle(.checkbox).font(.atelier(.label))
                     Toggle("离线隐私审计报告 (privacy-audit.json)", isOn: Binding(
                         get: { delivery.includePrivacyAudit },
                         set: { model.exportSettings.deliveryPage?.includePrivacyAudit = $0 }))
-                        .toggleStyle(.checkbox).font(.system(size: 10))
+                        .toggleStyle(.checkbox).font(.atelier(.label))
                     Toggle("生成接触表 PDF", isOn: Binding(
                         get: { delivery.includeContactSheet },
                         set: { model.exportSettings.deliveryPage?.includeContactSheet = $0 }))
-                        .toggleStyle(.checkbox).font(.system(size: 10))
+                        .toggleStyle(.checkbox).font(.atelier(.label))
                     Toggle("预览图含水印提示", isOn: Binding(
                         get: { delivery.watermarkedPreviews },
                         set: { model.exportSettings.deliveryPage?.watermarkedPreviews = $0 }))
-                        .toggleStyle(.checkbox).font(.system(size: 10))
+                        .toggleStyle(.checkbox).font(.atelier(.label))
                 }
                 Group {
                     let canExportDelivery = !model.batchRunning && !model.deliveryPageBusy && (model.selectedPhoto != nil || !model.selectedIDs.isEmpty)
@@ -1370,39 +1361,39 @@ struct ContentView: View {
                         model.exportDeliveryPage()
                     }
                     .buttonStyle(.bordered)
-                    .font(.system(size: 10))
+                    .font(.atelier(.label))
                     .disabled(!canExportDelivery)
 
                     Text("生成独立文件夹（不覆盖既有交付页）：index.html 内嵌样式、只用相对路径缩略图/预览图，无外链/无网络请求；图片重新编码并剥离 GPS/相机序列号等元数据；接触表 PDF 为 A4 网格。")
-                        .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                        .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
                 }
                 if let deliveryURL = model.lastDeliveryPage {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("局域网客户预览服务")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.atelier(.body, weight: .semibold))
                             Spacer()
                             Circle()
                                 .fill(model.deliveryServerRunning ? Color.green : Color.gray)
                                 .frame(width: 8, height: 8)
                             Text(model.deliveryServerRunning ? "运行中" : "已停止")
-                                .font(.system(size: 10))
+                                .font(.atelier(.label))
                                 .foregroundColor(model.deliveryServerRunning ? .green : AtelierPalette.muted)
                         }
                         if model.deliveryServerRunning {
                             if let local = model.deliveryServerLocalURL {
                                 HStack {
-                                    Text("本机:").font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
-                                    Text(local).font(.system(size: 10)).textSelection(.enabled)
+                                    Text("本机:").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
+                                    Text(local).font(.atelier(.label)).textSelection(.enabled)
                                     Button("打开") {
                                         if let u = URL(string: local) { NSWorkspace.shared.open(u) }
-                                    }.font(.system(size: 9))
+                                    }.font(.atelier(.caption))
                                 }
                             }
                             if let lan = model.deliveryServerLANURL {
                                 HStack {
-                                    Text("手机:").font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
-                                    Text(lan).font(.system(size: 10)).textSelection(.enabled)
+                                    Text("手机:").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
+                                    Text(lan).font(.atelier(.label)).textSelection(.enabled)
                                 }
                             }
                         }
@@ -1411,17 +1402,17 @@ struct ContentView: View {
                                 model.toggleDeliveryServer()
                             }
                             .buttonStyle(.bordered)
-                            .font(.system(size: 10))
+                            .font(.atelier(.label))
 
                             Button("在 Finder 中显示") {
                                 NSWorkspace.shared.activateFileViewerSelecting([deliveryURL])
                             }
-                            .font(.system(size: 10))
+                            .font(.atelier(.label))
                         }
                     }
                     .padding(8)
-                    .background(Color.black.opacity(0.2))
-                    .cornerRadius(6)
+                    .background(AtelierPalette.well)
+                    .cornerRadius(AtelierRadius.medium)
                 }
             }
         }
@@ -1433,17 +1424,17 @@ struct ContentView: View {
     private var selectionOptionsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("挑图筛选（筛选选项仅本次会话有效）")
-                .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             Toggle("跳过废片", isOn: Binding(
                 get: { model.exportSelectionOptions.skipRejectedPhotos },
                 set: { model.exportSelectionOptions.skipRejectedPhotos = $0 }))
-                .toggleStyle(.checkbox).font(.system(size: 10))
+                .toggleStyle(.checkbox).font(.atelier(.label))
             Toggle("跳过未评级照片", isOn: Binding(
                 get: { model.exportSelectionOptions.skipUnselectedPhotos },
                 set: { model.exportSelectionOptions.skipUnselectedPhotos = $0 }))
-                .toggleStyle(.checkbox).font(.system(size: 10))
+                .toggleStyle(.checkbox).font(.atelier(.label))
             Text("评级与废片标记会随照片文件夹自动保存在本机，不写入配方或原图；跳过的照片在批次清单里记为 skipped 且不计失败。")
-                .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
         }
     }
 
@@ -1458,31 +1449,31 @@ struct ContentView: View {
                     model.exportSettings.watermark = enabled ? WatermarkSettings(text: "光屿 PHOTO") : nil
                     if !enabled { model.exportSettings.watermarkDualVersion = nil }
                 }))
-                .toggleStyle(.checkbox).font(.system(size: 11))
+                .toggleStyle(.checkbox).font(.atelier(.body))
             if let watermark = model.exportSettings.watermark {
                 Picker("水印类型", selection: Binding(
                     get: { watermark.kind },
                     set: { model.exportSettings.watermark?.kind = $0 })) {
                     Text("文字").tag(WatermarkSettings.Kind.text)
                     Text("图片").tag(WatermarkSettings.Kind.image)
-                }.font(.system(size: 11))
+                }.font(.atelier(.body))
                 if watermark.kind == .text {
                     HStack {
-                        Text("水印文字").font(.system(size: 11))
+                        Text("水印文字").font(.atelier(.body))
                         TextField("光屿 PHOTO", text: Binding(
                             get: { watermark.text },
                             set: { model.exportSettings.watermark?.text = $0 }))
-                            .textFieldStyle(.roundedBorder).font(.system(size: 11))
+                            .textFieldStyle(.roundedBorder).font(.atelier(.body))
                     }
                 } else {
                     HStack(spacing: 8) {
-                        Text("水印图片").font(.system(size: 11))
+                        Text("水印图片").font(.atelier(.body))
                         Button(watermark.imagePath.map { ($0 as NSString).lastPathComponent } ?? "选择本地图片…") {
                             chooseWatermarkImage()
-                        }.buttonStyle(.bordered).font(.system(size: 10))
+                        }.buttonStyle(.bordered).font(.atelier(.label))
                         if watermark.imagePath != nil {
                             Button("清除") { model.exportSettings.watermark?.imagePath = nil }
-                                .buttonStyle(.plain).font(.system(size: 10))
+                                .buttonStyle(.plain).font(.atelier(.label))
                                 .foregroundColor(AtelierPalette.accent)
                         }
                     }
@@ -1493,7 +1484,7 @@ struct ContentView: View {
                     ForEach(WatermarkAnchor.allCases, id: \.self) { anchor in
                         Text(watermarkAnchorTitle(anchor)).tag(anchor)
                     }
-                }.font(.system(size: 11))
+                }.font(.atelier(.body))
                 AdjustmentSlider(title: "水印透明度",
                                  value: Binding(get: { watermark.opacity },
                                                 set: { model.exportSettings.watermark?.opacity = min(1, max(0, $0)) }),
@@ -1509,9 +1500,9 @@ struct ContentView: View {
                 Toggle("同时导出无水印版本", isOn: Binding(
                     get: { model.exportSettings.watermarkDualVersion == true },
                     set: { model.exportSettings.watermarkDualVersion = $0 ? true : nil }))
-                    .toggleStyle(.checkbox).font(.system(size: 10))
+                    .toggleStyle(.checkbox).font(.atelier(.label))
                 Text("水印只写入导出文件，不改变原图；旋转或超大字号时水印会自适应缩小以免被裁切。图片水印引用本地文件，缺失时导出会逐项明确报错。双版本会给每张照片额外输出一份 _nowatermark 副本。")
-                    .font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
+                    .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineSpacing(4)
             }
         }
     }
@@ -1547,30 +1538,30 @@ struct ContentView: View {
             HStack(spacing: 16) {
                 if model.batchRunning {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(model.currentFile).font(.system(size: 10)).lineLimit(1)
+                        Text(model.currentFile).font(.atelier(.label)).lineLimit(1)
                         ProgressView(value: model.progress).progressViewStyle(.linear).frame(maxWidth: 210)
                     }
-                    Text("\(model.processed) / \(model.photos.count)").font(.system(size: 10, design: .monospaced)).foregroundColor(AtelierPalette.muted)
+                    Text("\(model.processed) / \(model.photos.count)").font(.atelier(.label, design: .monospaced)).foregroundColor(AtelierPalette.muted)
                     Spacer()
-                    Button("安全取消") { model.cancelBatch() }.font(.system(size: 11)).buttonStyle(.bordered)
+                    Button("安全取消") { model.cancelBatch() }.font(.atelier(.body)).buttonStyle(.bordered)
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.photos.isEmpty ? "准备好你的下一组作品" : (model.automaticRecipe == nil ? "将当前配方应用于全部 \(model.photos.count) 张照片" : "逐张分析并处理全部 \(model.photos.count) 张照片"))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.atelier(.body, weight: .medium))
                         Text("\(model.exportSettings.format.title)  ·  \(model.exportSettings.colorSpace.title)  ·  独立目录导出")
-                            .font(.system(size: 9)).foregroundColor(AtelierPalette.muted)
+                            .font(.atelier(.caption)).foregroundColor(AtelierPalette.muted)
                         if model.skipped > 0 {
                             Text("上次跳过 \(model.skipped) 张（废片/未评级，见批次清单）")
-                                .font(.system(size: 9)).foregroundColor(.orange.opacity(0.85))
+                                .font(.atelier(.caption)).foregroundColor(AtelierPalette.attention)
                         }
                     }
                     Spacer(minLength: 4)
                     Button { inspectorTab = 5; model.startBatch() } label: {
                         HStack(spacing: 8) {
                             Text("批量导出"); Image(systemName: "arrow.up.right")
-                        }.font(.system(size: 12, weight: .semibold)).padding(.horizontal, 19).padding(.vertical, 12)
+                        }.font(.atelier(.heading, weight: .semibold)).padding(.horizontal, 19).padding(.vertical, 12)
                             .foregroundColor(AtelierPalette.background).background(AtelierPalette.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
                     }.buttonStyle(.plain).disabled(model.photos.isEmpty || model.previewBusy || model.scanning || model.lutLibraryBusy || (model.automaticRecipe != nil && model.analysisBusy))
                 }
             }.padding(.horizontal, 22).frame(height: 77)
@@ -1579,46 +1570,42 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Image(systemName: model.batchRunning ? "circle.dotted" : "circle.fill").font(.system(size: 5)).foregroundColor(AtelierPalette.accent)
-            Text(model.status).font(.system(size: 9)).foregroundColor(AtelierPalette.muted).lineLimit(1)
+            Image(systemName: model.batchRunning ? "circle.dotted" : "circle.fill").font(.atelier(.micro)).foregroundColor(AtelierPalette.accent)
+            Text(model.status).font(.atelier(.caption)).foregroundColor(AtelierPalette.muted).lineLimit(1)
             Spacer()
             if !model.batchMessages.isEmpty {
-                Button("查看记录") { showLog = true }.buttonStyle(.plain).font(.system(size: 9)).foregroundColor(AtelierPalette.accent)
+                Button("查看记录") { showLog = true }.buttonStyle(.plain).font(.atelier(.caption)).foregroundColor(AtelierPalette.accent)
             }
             if model.outputRoot != nil {
                 Button { model.revealOutput() } label: { Image(systemName: "folder") }.buttonStyle(.plain).foregroundColor(AtelierPalette.muted)
             }
-            Text("LOCAL ONLY").font(.system(size: 8, design: .monospaced)).tracking(1).foregroundColor(AtelierPalette.muted)
-        }.padding(.horizontal, 18).frame(height: 29).background(Color.black.opacity(0.2))
+            Text("LOCAL ONLY").font(.atelier(.micro, design: .monospaced)).tracking(1).foregroundColor(AtelierPalette.muted)
+        }.padding(.horizontal, 18).frame(height: 29).background(AtelierPalette.well)
     }
 
     private var logSheet: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("批量处理记录").font(.title3)
+                Text("批量处理记录").font(.atelier(.title))
                 Spacer(); Button("完成") { showLog = false }
             }
             ScrollView {
                 Text(model.batchMessages.joined(separator: "\n\n"))
-                    .font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.atelier(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.padding(24).frame(width: 650, height: 470)
     }
 
-    private var separator: some View { Rectangle().fill(AtelierPalette.line).frame(height: 1).padding(.vertical, 20) }
     private var lensProfileName: String {
         guard let id = model.adjustments.lensProfileID else { return "自动识别镜头 · EXIF" }
         return LensCorrection.shared.profiles.first(where: { $0.id == id }).map { $0.maker + " " + $0.name } ?? "配置不可用 · 重新选择"
     }
-    private func sectionLabel(_ title: String) -> some View { Text(title).font(.system(size: 10, weight: .semibold)).tracking(1).foregroundColor(.white.opacity(0.8)) }
-    private func panelHeading(_ title: String, icon: String) -> some View {
-        Label(title, systemImage: icon).font(.system(size: 11, weight: .medium)).foregroundColor(.white.opacity(0.9)).padding(.bottom, 17)
-    }
+    private func sectionLabel(_ title: String) -> some View { Text(title).font(.atelier(.label, weight: .semibold)).tracking(1).foregroundColor(AtelierPalette.inkSoft) }
     private func safetyRow(_ text: String, icon: String) -> some View {
-        Label(text, systemImage: icon).font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+        Label(text, systemImage: icon).font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
     }
     private func toolButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: icon).font(.system(size: 11)).foregroundColor(.white.opacity(0.65)) }.buttonStyle(.plain)
+        Button(action: action) { Label(title, systemImage: icon).font(.atelier(.body)).foregroundColor(AtelierPalette.inkSoft) }.buttonStyle(.plain)
     }
 
     /// Resolves Finder drops (files and/or folders) into local file URLs. A drop
@@ -1669,56 +1656,5 @@ struct ContentView: View {
             [.init(red: 0.56, green: 0.53, blue: 0.52), .init(red: 0.17, green: 0.20, blue: 0.24)]
         ]
         return palettes[index % palettes.count]
-    }
-}
-
-struct AdjustmentSlider: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    var suffix = ""
-    var percent = false
-
-    private var isModified: Bool {
-        let neutral: Double = (range.lowerBound > 0.3 && range.upperBound < 1.8) ? 1.0 : 0.0
-        return abs(value - neutral) > 0.005
-    }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 10, weight: isModified ? .medium : .regular))
-                    .foregroundColor(isModified ? .white : .white.opacity(0.7))
-                Spacer()
-                Text(percent ? "\(Int((value * 100).rounded()))%" : String(format: "%+.2f", value) + suffix)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundColor(isModified ? AtelierPalette.accent : AtelierPalette.muted)
-            }
-            Slider(value: $value, in: range).controlSize(.mini)
-        }.padding(.bottom, 13)
-    }
-}
-
-struct HistogramView: View {
-    let bins: [Double]
-    var body: some View {
-        Canvas { context, size in
-            guard bins.count > 1 else { return }
-            var shape = Path()
-            shape.move(to: .init(x: 0, y: size.height))
-            for (index, value) in bins.enumerated() {
-                shape.addLine(to: .init(x: Double(index) / Double(bins.count - 1) * size.width,
-                                       y: size.height * (1 - value * 0.92)))
-            }
-            shape.addLine(to: .init(x: size.width, y: size.height)); shape.closeSubpath()
-            context.fill(shape, with: .linearGradient(.init(colors: [AtelierPalette.accent.opacity(0.4), AtelierPalette.accent.opacity(0.06)]), startPoint: .zero, endPoint: .init(x: 0, y: size.height)))
-            context.stroke(shape, with: .color(AtelierPalette.accent.opacity(0.55)), lineWidth: 0.7)
-            for fraction in [0.25, 0.5, 0.75] {
-                let x = size.width * fraction
-                var line = Path(); line.move(to: .init(x: x, y: 0)); line.addLine(to: .init(x: x, y: size.height))
-                context.stroke(line, with: .color(.white.opacity(0.06)), lineWidth: 1)
-            }
-        }.background(Color.black.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }

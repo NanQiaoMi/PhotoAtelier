@@ -228,7 +228,12 @@ Sources/PhotoCore/          # 纯算法/管线（无 UI），测试目标只依�
   PreviewAnalysisCache/ProcessingProfile.swift # P4-1 预览检测缓存；P4-0 阶段计时
 Sources/PhotoAtelier/       # SwiftUI app
   ContentView.swift         # 主布局：左侧库、预览、presetShelf、右侧 inspector
-  AppModel.swift            # 状态、预览 token、批量、挑图、导出、人像旁路/倍率/特写；P4-1 单遍参考图与风格架队列/去抖
+  AppModel.swift            # 模型主体：持有各存储对象、队列与缓存、初始化
+  AppStores.swift           # 状态：资料库/编辑/画布工具/预览/交付五个存储对象（ADR-020）
+  AppModel+State.swift      # 过渡用转发层，旧界面删除后一并删除
+  AppModel+*.swift          # 按职责分组的命令：导入、索引、选片、预览、分析、撤销、蒙版、画笔、人像、交付等
+  DesignSystem.swift        # 颜色、字号、圆角的唯一来源
+  PanelControls.swift       # 面板共用控件：滑杆、标题、分隔线、直方图
   PhotoEngine 集成面板：AnalysisPanel/Basic/ColorToolsPanel/PortraitRetouchPanel/ReferenceColorPanel/IDPhotoPanel/MaskInspector
   PortraitModuleTypes.swift # P3-A：六大场景分类、20 模块枚举、大师预设定义
   PortraitModuleComponents.swift # P3-A：模块卡片（旁路/复位/HUD）、分类页签组件
@@ -460,7 +465,7 @@ docs/                       # 各批 release notes / 计划 / 设计 / 差距分
 | 证据目录 | `artifacts/`（gitignored，不入库） |
 | 架构/管线 | `Sources/PhotoCore/PhotoEngine.swift`、`Models.swift` |
 | 主 UI 布局 | `Sources/PhotoAtelier/ContentView.swift` |
-| 状态/预览/批量 | `Sources/PhotoAtelier/AppModel.swift` |
+| 状态/预览/批量 | `Sources/PhotoAtelier/AppStores.swift`、`AppModel*.swift` |
 
 ---
 

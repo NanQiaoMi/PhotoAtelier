@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        batchObserver = AppModel.shared.$batchRunning.removeDuplicates().sink { [weak self] running in
+        batchObserver = AppModel.shared.delivery.$batchRunning.removeDuplicates().sink { [weak self] running in
             if !running { self?.finishTerminationIfNeeded() }
         }
         // Test/verification hook: open a folder on launch without driving the

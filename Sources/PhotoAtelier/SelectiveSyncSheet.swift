@@ -11,9 +11,9 @@ struct SelectiveSyncSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("选择性同步调整参数")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.atelier(.title, weight: .semibold))
                     Text("将当前选中的调色与精修设置同步至已选的 \(model.selectedIDs.count) 张照片，未勾选的模块将保留目标照片原有设置。")
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .foregroundColor(AtelierPalette.muted)
                 }
                 Spacer()
@@ -21,7 +21,7 @@ struct SelectiveSyncSheet: View {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.atelier(.title))
                         .foregroundColor(AtelierPalette.muted)
                 }
                 .buttonStyle(.plain)
@@ -35,7 +35,7 @@ struct SelectiveSyncSheet: View {
             // Quick Preset Bar
             HStack(spacing: 8) {
                 Text("快捷模板:")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.atelier(.body, weight: .medium))
                     .foregroundColor(AtelierPalette.muted)
 
                 Button("全选") { model.syncOptions = .allAdjustments }
@@ -62,7 +62,7 @@ struct SelectiveSyncSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
 
                     // Group 1: 色彩与曝光
-                    GroupBox(label: Label("基础光影与色彩", systemImage: "slider.horizontal.3").font(.system(size: 12, weight: .semibold))) {
+                    GroupBox(label: Label("基础光影与色彩", systemImage: "slider.horizontal.3").font(.atelier(.heading, weight: .semibold))) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle("基础光影 (曝光/对比度/高光/阴影/饱和度)", isOn: $model.syncOptions.basicTone)
                             Toggle("白平衡 (色温 / 色调)", isOn: $model.syncOptions.whiteBalance)
@@ -76,12 +76,12 @@ struct SelectiveSyncSheet: View {
                             Toggle("色彩协调 (Color Harmony)", isOn: $model.syncOptions.colorHarmony)
                         }
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .padding(.vertical, 4)
                     }
 
                     // Group 2: 人像美颜与微整形
-                    GroupBox(label: Label("人像美颜与微整形", systemImage: "person.crop.circle.dashed").font(.system(size: 12, weight: .semibold))) {
+                    GroupBox(label: Label("人像美颜与微整形", systemImage: "person.crop.circle.dashed").font(.atelier(.heading, weight: .semibold))) {
                         VStack(alignment: .leading, spacing: 6) {
                             Group {
                                 Toggle("基础人像精修 (中性灰/平整/祛斑/美白/亮眼/肤色统一)", isOn: $model.syncOptions.portraitRetouch)
@@ -108,12 +108,12 @@ struct SelectiveSyncSheet: View {
                             }
                         }
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .padding(.vertical, 4)
                     }
 
                     // Group 3: 身体、衣物与背景
-                    GroupBox(label: Label("身体、衣物与环境", systemImage: "tshirt").font(.system(size: 12, weight: .semibold))) {
+                    GroupBox(label: Label("身体、衣物与环境", systemImage: "tshirt").font(.atelier(.heading, weight: .semibold))) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle("智能全身身形与姿态塑形 (天鹅颈/直角肩/全身瘦身/细腰/长腿增高/瘦手臂/背景保护)", isOn: $model.syncOptions.bodyReshape)
                             Toggle("智能衣物褶皱平整", isOn: $model.syncOptions.clothing)
@@ -123,24 +123,24 @@ struct SelectiveSyncSheet: View {
                             Toggle("智能宠物写真美化 (毛发蓬松/明眸/鼻吻/去黄净白)", isOn: $model.syncOptions.petEnhancement)
                         }
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .padding(.vertical, 4)
                     }
 
                     // Group 4: 镜头与特殊效果
-                    GroupBox(label: Label("镜头效果与风格质感", systemImage: "camera.aperture").font(.system(size: 12, weight: .semibold))) {
+                    GroupBox(label: Label("镜头效果与风格质感", systemImage: "camera.aperture").font(.atelier(.heading, weight: .semibold))) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle("镜头光学 (暗角/横向色差校正)", isOn: $model.syncOptions.lensAndVignette)
                             Toggle("智能大光圈景深虚化与光斑雕刻 (4款光圈形状/高光光斑爆发/边缘防溢色)", isOn: $model.syncOptions.bokehBlur)
                             Toggle("胶片颗粒与柔光高光 (Grain & Bloom)", isOn: $model.syncOptions.creativeEffects)
                         }
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .padding(.vertical, 4)
                     }
 
                     // Group 5: 构图与局部笔刷 (保护性项目，默认关闭)
-                    GroupBox(label: Label("局部笔迹与构图（跨图应用易错位，建议谨慎勾选）", systemImage: "exclamationmark.triangle").font(.system(size: 12, weight: .semibold))) {
+                    GroupBox(label: Label("局部笔迹与构图（跨图应用易错位，建议谨慎勾选）", systemImage: "exclamationmark.triangle").font(.atelier(.heading, weight: .semibold))) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle("局部调整蒙版 (笔刷/渐变/径向蒙版)", isOn: $model.syncOptions.localMasks)
                             Toggle("瑕疵修复笔刷 (仿制/修补笔迹)", isOn: $model.syncOptions.repairBrush)
@@ -148,7 +148,7 @@ struct SelectiveSyncSheet: View {
                             Toggle("证件照背景替换与尺寸裁切", isOn: $model.syncOptions.certificatePhoto)
                         }
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                         .padding(.vertical, 4)
                     }
                 }
@@ -162,7 +162,7 @@ struct SelectiveSyncSheet: View {
             // Footer
             HStack {
                 Text("选中的参数将一次性覆盖写入目标照片，支持 Cmd+Z 一键撤销。")
-                    .font(.system(size: 10))
+                    .font(.atelier(.label))
                     .foregroundColor(AtelierPalette.muted)
 
                 Spacer()
@@ -185,7 +185,7 @@ struct SelectiveSyncSheet: View {
                     dismiss()
                 } label: {
                     Text("同步至已选的 \(model.selectedIDs.count) 张照片")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.atelier(.heading, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AtelierPalette.accent)

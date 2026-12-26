@@ -10,7 +10,7 @@ struct NativeInspectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("原尺寸局部检查", systemImage: "viewfinder").font(.headline)
+                Label("原尺寸局部检查", systemImage: "viewfinder").font(.atelier(.heading, weight: .semibold))
                 Spacer()
                 if controller.busy { ProgressView().controlSize(.small) }
                 Button("重新检查") { model.refreshNativeInspection(immediate: true, force: true) }
@@ -21,7 +21,7 @@ struct NativeInspectionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("在导航图中点击要检查的位置。1 个图像像素对应 1 个屏幕物理像素，可滚动查看；拖动下方对比滑杆检查完整效果。")
-                        .font(.system(size: 11)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
                     HStack(spacing: 20) {
                         navigator.frame(width: 250, height: 140)
                         VStack(alignment: .leading, spacing: 9) {
@@ -40,24 +40,24 @@ struct NativeInspectionView: View {
                             } else {
                                 Text(controller.busy ? "正在按原尺寸处理，完成后显示本图实际参数…" : "检查结果已清除。")
                             }
-                        }.font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                        }.font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                     }
                     adaptationStrengthControls
-                    comparison.frame(height: 330).background(Color.black.opacity(0.25))
+                    comparison.frame(height: 330).background(AtelierPalette.well)
                     HStack {
                         Text("基础调整后（无局部 / LUT / 滤镜）")
                         Slider(value: $split, in: 0...1).frame(maxWidth: 350)
                         Text("当前完整效果")
-                    }.font(.system(size: 10)).disabled(controller.frame == nil)
+                    }.font(.atelier(.label)).disabled(controller.frame == nil)
                     if let error = controller.error {
-                        Label(error, systemImage: "exclamationmark.triangle").font(.system(size: 11))
-                            .foregroundColor(.orange).textSelection(.enabled)
+                        Label(error, systemImage: "exclamationmark.triangle").font(.atelier(.body))
+                            .foregroundColor(AtelierPalette.attention).textSelection(.enabled)
                     }
                     if let frame = controller.frame {
                         nativePlans(frame)
                     }
                     Text("检查显示色彩管理后的 8 位屏幕图像，不包含 JPEG 压缩或导出位深的编码差异。原尺寸分析不改变你的手动参数；检查完成不代表人工审美验收。")
-                        .font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                 }.padding(20)
             }
         }.frame(width: 900, height: 780)
@@ -67,7 +67,7 @@ struct NativeInspectionView: View {
     @ViewBuilder private var adaptationStrengthControls: some View {
         if let mask = model.selectedLocalMask, mask.detailAdaptation != nil {
             HStack {
-                Text("\(mask.name) · 适配强度").font(.system(size: 10))
+                Text("\(mask.name) · 适配强度").font(.atelier(.label))
                 Slider(value: Binding(get: {
                     model.selectedLocalMask?.detailAdaptation?.strength ?? 0
                 }, set: { amount in
@@ -75,7 +75,7 @@ struct NativeInspectionView: View {
                     model.adjustments.masks[index].detailAdaptation?.strength = amount
                 }), in: 0...1)
                 Text(String(format: "%.0f%%", (model.selectedLocalMask?.detailAdaptation?.strength ?? 0) * 100))
-                    .font(.system(size: 10, design: .monospaced)).frame(width: 36)
+                    .font(.atelier(.label, design: .monospaced)).frame(width: 36)
             }.disabled(model.batchRunning)
         }
     }
@@ -83,7 +83,7 @@ struct NativeInspectionView: View {
     private var navigator: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black.opacity(0.2)
+                AtelierPalette.well
                 if let frame = controller.frame {
                     let cg = frame.image.overview
                     let scale = min(geo.size.width / CGFloat(cg.width), geo.size.height / CGFloat(cg.height))
@@ -107,7 +107,7 @@ struct NativeInspectionView: View {
                             y: Double((event.location.y - origin.y) / size.height)))
                     })
                 } else {
-                    Text("原尺寸导航图").font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                    Text("原尺寸导航图").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                 }
             }
         }
@@ -125,21 +125,21 @@ struct NativeInspectionView: View {
                     Image(decorative: result.before, scale: scale).resizable().interpolation(.none)
                         .frame(width: width, height: height)
                         .mask(alignment: .leading) { Rectangle().frame(width: width * split) }
-                    Rectangle().fill(.white.opacity(0.85)).frame(width: 1 / scale, height: height)
+                    Rectangle().fill(AtelierPalette.ink).frame(width: 1 / scale, height: height)
                         .offset(x: width * split)
                 }.frame(width: width, height: height).padding(8)
             } else {
                 VStack(spacing: 12) {
                     if controller.busy { ProgressView() }
                     Text(controller.busy ? "正在原尺寸测量与渲染…" : "等待原尺寸检查")
-                }.frame(width: 800, height: 310).font(.system(size: 11)).foregroundColor(AtelierPalette.muted)
+                }.frame(width: 800, height: 310).font(.atelier(.body)).foregroundColor(AtelierPalette.muted)
             }
         }
     }
 
     private func nativePlans(_ frame: NativeInspectionFrame) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("原尺寸实际细节参数").font(.system(size: 12, weight: .medium))
+            Text("原尺寸实际细节参数").font(.atelier(.heading, weight: .medium))
             ForEach(frame.image.report.localDetails ?? [], id: \.maskID) { plan in
                 VStack(alignment: .leading, spacing: 5) {
                     Text((model.adjustments.masks.first { $0.id == plan.maskID }?.name ?? "局部") + " · " + plan.resolvedIntent.title)
@@ -151,10 +151,10 @@ struct NativeInspectionView: View {
                     DisclosureGroup("测量依据与边界") {
                         Text((plan.evidence + plan.warnings).joined(separator: "\n")).lineSpacing(4)
                     }.foregroundColor(AtelierPalette.muted)
-                }.font(.system(size: 10))
+                }.font(.atelier(.label))
             }
             if frame.image.report.localDetails?.isEmpty ?? true {
-                Text("当前配方未启用逐图细节适配。").font(.system(size: 10)).foregroundColor(AtelierPalette.muted)
+                Text("当前配方未启用逐图细节适配。").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             }
         }
     }

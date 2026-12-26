@@ -16,13 +16,13 @@ struct TetheredWatchSheet: View {
             HStack(alignment: .center) {
                 HStack(spacing: 10) {
                     Image(systemName: "camera.viewfinder")
-                        .font(.system(size: 24, weight: .light))
+                        .font(.atelier(.icon, weight: .light))
                         .foregroundColor(AtelierPalette.accent)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("联机拍摄热文件夹监视")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.atelier(.title, weight: .semibold))
                         Text("摄影棚联机实时导入 · 自动应用当前配方调色 · 即刻全屏预览")
-                            .font(.system(size: 11))
+                            .font(.atelier(.body))
                             .foregroundColor(AtelierPalette.muted)
                     }
                 }
@@ -39,7 +39,7 @@ struct TetheredWatchSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("监视状态")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.atelier(.heading, weight: .medium))
                     Spacer()
                     statusIndicator
                 }
@@ -47,48 +47,48 @@ struct TetheredWatchSheet: View {
                 HStack(spacing: 8) {
                     Image(systemName: "folder")
                         .foregroundColor(AtelierPalette.muted)
-                        .font(.system(size: 12))
+                        .font(.atelier(.heading))
                     if let folder = model.tetheredConfig.folderURL {
                         Text(folder.path)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.atelier(.body, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
                     } else {
                         Text("尚未选择热文件夹")
-                            .font(.system(size: 11))
+                            .font(.atelier(.body))
                             .foregroundColor(AtelierPalette.muted)
                     }
                     Spacer()
                     Button("选择文件夹…") {
                         model.chooseTetheredFolder()
                     }
-                    .font(.system(size: 11))
+                    .font(.atelier(.body))
 
                     if let folder = model.tetheredConfig.folderURL, FileManager.default.fileExists(atPath: folder.path) {
                         Button("在访达中显示") {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path)
                         }
-                        .font(.system(size: 11))
+                        .font(.atelier(.body))
                     }
                 }
             }
             .padding(12)
-            .background(Color.black.opacity(0.2))
-            .cornerRadius(8)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AtelierPalette.line, lineWidth: 1))
+            .background(AtelierPalette.well)
+            .cornerRadius(AtelierRadius.medium)
+            .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).stroke(AtelierPalette.line, lineWidth: 1))
 
             // Settings
             VStack(alignment: .leading, spacing: 12) {
                 Text("联机配置")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.atelier(.heading, weight: .medium))
 
                 Toggle(isOn: $model.tetheredConfig.autoSelectLatest) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("拍摄新照片后自动选中并全屏呈现")
-                            .font(.system(size: 12))
+                            .font(.atelier(.heading))
                         Text("快门按下后即时渲染当前画质与调色配方，方便摄影师与客户在大屏即时审片。")
-                            .font(.system(size: 10.5))
+                            .font(.atelier(.label))
                             .foregroundColor(AtelierPalette.muted)
                     }
                 }
@@ -97,9 +97,9 @@ struct TetheredWatchSheet: View {
                 Toggle(isOn: $model.tetheredConfig.includeSubfolders) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("监视子文件夹")
-                            .font(.system(size: 12))
+                            .font(.atelier(.heading))
                         Text("支持按拍摄日期或卡槽在热文件夹中自动建立子目录的相机联机软件。")
-                            .font(.system(size: 10.5))
+                            .font(.atelier(.label))
                             .foregroundColor(AtelierPalette.muted)
                     }
                 }
@@ -108,21 +108,21 @@ struct TetheredWatchSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("文件写入平稳延时")
-                            .font(.system(size: 12))
+                            .font(.atelier(.heading))
                         Spacer()
                         Text(String(format: "%.1f 秒", model.tetheredConfig.fileStabilityDelay))
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.atelier(.body, design: .monospaced))
                             .foregroundColor(AtelierPalette.accent)
                     }
                     Slider(value: $model.tetheredConfig.fileStabilityDelay, in: 0.2...2.0, step: 0.1)
                     Text("相机联机工具写入高像素 RAW 文件时，保证文件尺寸完全稳定后再读取，避免损坏。")
-                        .font(.system(size: 10.5))
+                        .font(.atelier(.label))
                         .foregroundColor(AtelierPalette.muted)
                 }
             }
             .padding(12)
-            .background(Color.black.opacity(0.15))
-            .cornerRadius(8)
+            .background(AtelierPalette.well)
+            .cornerRadius(AtelierRadius.medium)
 
             // Workflow Guide
             DisclosureGroup("联机拍摄工作流设置指引") {
@@ -133,7 +133,7 @@ struct TetheredWatchSheet: View {
                 }
                 .padding(.top, 6)
             }
-            .font(.system(size: 11))
+            .font(.atelier(.body))
             .foregroundColor(AtelierPalette.muted)
 
             Spacer()
@@ -145,13 +145,13 @@ struct TetheredWatchSheet: View {
                         model.stopTetheredWatch()
                     }
                     .buttonStyle(.bordered)
-                    .font(.system(size: 12))
+                    .font(.atelier(.heading))
 
                     Button("立即扫描") {
                         model.triggerTetheredScan()
                     }
                     .buttonStyle(.bordered)
-                    .font(.system(size: 12))
+                    .font(.atelier(.heading))
                 } else {
                     Button {
                         model.startTetheredWatch()
@@ -160,12 +160,12 @@ struct TetheredWatchSheet: View {
                             Image(systemName: "play.fill")
                             Text("开始监视")
                         }
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.atelier(.heading, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .foregroundColor(AtelierPalette.background)
                         .background(model.tetheredConfig.folderURL == nil ? Color.gray : AtelierPalette.accent)
-                        .cornerRadius(6)
+                        .cornerRadius(AtelierRadius.medium)
                     }
                     .buttonStyle(.plain)
                     .disabled(model.tetheredConfig.folderURL == nil)
@@ -176,7 +176,7 @@ struct TetheredWatchSheet: View {
                 Button("关闭") {
                     dismiss()
                 }
-                .font(.system(size: 12))
+                .font(.atelier(.heading))
             }
         }
         .padding(20)
@@ -190,7 +190,7 @@ struct TetheredWatchSheet: View {
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
             Text(statusText)
-                .font(.system(size: 11, weight: .medium))
+                .font(.atelier(.body, weight: .medium))
                 .foregroundColor(statusColor)
         }
     }
@@ -216,14 +216,14 @@ struct TetheredWatchSheet: View {
     private func guideRow(number: String, title: String, text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(number)
-                .font(.system(size: 10, weight: .bold))
+                .font(.atelier(.label, weight: .bold))
                 .foregroundColor(AtelierPalette.accent)
                 .frame(width: 14, height: 14)
                 .background(AtelierPalette.accent.opacity(0.15))
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 11, weight: .medium)).foregroundColor(.white.opacity(0.9))
-                Text(text).font(.system(size: 10.5)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
+                Text(title).font(.atelier(.body, weight: .medium)).foregroundColor(AtelierPalette.ink)
+                Text(text).font(.atelier(.label)).foregroundColor(AtelierPalette.muted).lineSpacing(3)
             }
         }
     }

@@ -21,9 +21,9 @@ struct StyleBrowserView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("照片风格库").font(.title2.weight(.semibold))
+                    Text("照片风格库").font(Font.atelier(.title).weight(.semibold))
                     Text("缩图基于当前基础调整；局部蒙版请在主预览确认，纹理请用原尺寸检查。")
-                        .font(.caption).foregroundColor(AtelierPalette.muted)
+                        .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
                 }
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -38,21 +38,21 @@ struct StyleBrowserView: View {
                 Spacer()
                 if previews.busy {
                     ProgressView().controlSize(.small)
-                    Text("\(previews.completed)/\(previews.total)").font(.caption.monospacedDigit())
+                    Text("\(previews.completed)/\(previews.total)").font(Font.atelier(.label).monospacedDigit())
                 }
                 Button("导入 LUT…") { model.importLUT() }.disabled(model.batchRunning || model.lutLibraryBusy)
             }
             HStack(spacing: 15) {
-                Text("\(model.selectedOption?.name ?? "原色")").font(.caption.weight(.semibold))
+                Text("\(model.selectedOption?.name ?? "原色")").font(Font.atelier(.label).weight(.semibold))
                     .foregroundColor(AtelierPalette.accent)
                 Slider(value: $model.adjustments.lutIntensity, in: 0...1).frame(width: 160).disabled(model.selectedLUT == "none")
-                Text("强度 \(Int((model.adjustments.lutIntensity * 100).rounded()))%").font(.caption.monospacedDigit())
+                Text("强度 \(Int((model.adjustments.lutIntensity * 100).rounded()))%").font(Font.atelier(.label).monospacedDigit())
                 if let recommended = model.selectedOption?.recommendedIntensity {
                     Button("采用推荐 \(Int((recommended * 100).rounded()))%") { model.adoptRecommendedLUTIntensity() }
-                        .font(.caption)
+                        .font(.atelier(.label))
                 }
                 Spacer()
-                Text("切换风格保留你的强度").font(.caption2).foregroundColor(AtelierPalette.muted)
+                Text("切换风格保留你的强度").font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             }.disabled(model.batchRunning)
             DisclosureGroup("理光风格与网络 LUT 来源") {
                 HStack(alignment: .top, spacing: 18) {
@@ -66,27 +66,27 @@ struct StyleBrowserView: View {
                     }
                     Text("从作者页面下载 .cube 后导入。作者未明确输入曲线与再分发许可，因此不随应用内置；请核实用途与空间，Log / ACES 表不能直接使用。")
                         .foregroundColor(AtelierPalette.muted)
-                }.font(.caption2).padding(.top, 6)
-            }.font(.caption)
+                }.font(.atelier(.label)).padding(.top, 6)
+            }.font(.atelier(.label))
             Group {
             if model.lutLibraryBusy {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(model.lutImportTotal > 0 ? "后台导入 \(model.lutImportCompleted)/\(model.lutImportTotal)" : "读取自定义资料库…")
                     if model.lutImportTotal > 0 { Button("停止导入") { model.cancelLUTImport() } }
-                }.font(.caption)
+                }.font(.atelier(.label))
             }
-            if let error = previews.error { Text(error).font(.caption).foregroundColor(.orange) }
+            if let error = previews.error { Text(error).font(.atelier(.label)).foregroundColor(AtelierPalette.attention) }
             if previews.error != nil || !previews.cardErrors.isEmpty {
-                Button("重试缩图") { previews.cancel(); refresh() }.font(.caption)
+                Button("重试缩图") { previews.cancel(); refresh() }.font(.atelier(.label))
             }
             if model.previewBusy {
                 Text("主预览正在更新；缩图会在基础调整完成后刷新。")
-                    .font(.caption2).foregroundColor(AtelierPalette.muted)
+                    .font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
             }
             if let message = model.lutLibraryMessages.first {
                 Text(message + (model.lutLibraryMessages.count > 1 ? "；另有 \(model.lutLibraryMessages.count - 1) 项失败" : ""))
-                    .font(.caption).foregroundColor(.orange).lineLimit(3)
+                    .font(.atelier(.label)).foregroundColor(AtelierPalette.attention).lineLimit(3)
             }
             }
             if model.styleReference == nil {
@@ -108,7 +108,7 @@ struct StyleBrowserView: View {
                 Text("\(matches.count) 种风格\(matches.count > 48 ? " · 当前显示前 48 种，可搜索缩小范围" : "")")
                 Spacer()
                 Text("原创与署名胶片近似 · 自定义 LUT 请确认色彩空间")
-            }.font(.caption2).foregroundColor(AtelierPalette.muted)
+            }.font(.atelier(.label)).foregroundColor(AtelierPalette.muted)
         }
         .padding(24).frame(width: 920, height: 700).background(AtelierPalette.background)
         .onAppear {
@@ -142,8 +142,8 @@ struct StyleBrowserView: View {
                 } else if let error = previews.cardErrors[option.id] ?? previews.error {
                     VStack(spacing: 5) {
                         Image(systemName: "exclamationmark.triangle")
-                        Text("无法生成缩图").font(.caption)
-                    }.foregroundColor(.orange).frame(maxWidth: .infinity, maxHeight: .infinity).help(error)
+                        Text("无法生成缩图").font(.atelier(.label))
+                    }.foregroundColor(AtelierPalette.attention).frame(maxWidth: .infinity, maxHeight: .infinity).help(error)
                 } else if previews.busy {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -154,10 +154,10 @@ struct StyleBrowserView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundColor(AtelierPalette.accent)
                         .padding(8).background(Color.black.opacity(0.35)).clipShape(Circle()).padding(4)
                 }
-            }.frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(model.selectedLUT == option.id ? AtelierPalette.accent : .clear, lineWidth: 2))
-            Text(option.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            Text(option.detail).font(.system(size: 10)).foregroundColor(AtelierPalette.muted).lineLimit(2)
+            }.frame(height: 128).clipShape(RoundedRectangle(cornerRadius: AtelierRadius.medium))
+                .overlay(RoundedRectangle(cornerRadius: AtelierRadius.medium).stroke(model.selectedLUT == option.id ? AtelierPalette.accent : .clear, lineWidth: 2))
+            Text(option.name).font(.atelier(.heading, weight: .medium)).lineLimit(1)
+            Text(option.detail).font(.atelier(.label)).foregroundColor(AtelierPalette.muted).lineLimit(2)
                 .frame(height: 28, alignment: .topLeading)
         }.frame(maxWidth: .infinity, alignment: .leading).help(option.detail)
     }
