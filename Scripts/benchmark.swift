@@ -50,12 +50,13 @@
 // docs/adaptive-detail.md:62). From the repository root:
 //   swift build -j 2
 //   BIN="$(swift build --show-bin-path)"   # e.g. .build/x86_64-apple-macosx/debug
-//   swiftc -I "$BIN" -I "$BIN/CLensfunBridge.build" Scripts/benchmark.swift \
+//   swiftc -I "$BIN/Modules" -I "$BIN/CLensfunBridge.build" Scripts/benchmark.swift \
 //     "$BIN"/PhotoCore.build/*.o "$BIN"/CLensfunBridge.build/CLensfunBridge.c.o \
 //     -o artifacts/p4-0-verify/benchmark/benchmark
 //   artifacts/p4-0-verify/benchmark/benchmark [OUTPUT_JSON] [WORK_DIR]
-// The object layout is SwiftPM's standard debug layout; --show-bin-path keeps the
-// command portable across architectures and custom scratch directories.
+// The object layout is SwiftPM's standard layout; module files live under
+// $BIN/Modules on current toolchains. --show-bin-path keeps the command portable
+// across architectures and custom scratch directories.
 //
 // Output defaults to artifacts/p4-0-verify/benchmark/benchmark.json and all
 // generated inputs/exports stay under artifacts/ (gitignored). Input photographs
